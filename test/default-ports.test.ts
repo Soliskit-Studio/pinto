@@ -3,9 +3,34 @@ import { spawnSync } from 'node:child_process'
 import net from 'node:net'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { reportDefaultPortListener } from './default-port-listener.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
+
+/**
+ * Diagnostic only: one PORT-SNAPSHOT line on who holds 80 and 443 at this
+ * moment (test/port-snapshot.py). It never decides a result.
+ */
+function snapshot(stage: string, note = ''): void {
+  const result = spawnSync(
+    'python3',
+    ['-I', 'test/port-snapshot.py', '--stage', stage, '--note', note],
+    {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 10_000,
+      stdio: ['ignore', 'pipe', 'ignore']
+    }
+  )
+  // When the sampler cannot start or finish there is no stdout to read
+  const line = result.error
+    ? undefined
+    : result.stdout.split('\n').find((l) => l.startsWith('PORT-SNAPSHOT '))
+  console.error(
+    line ??
+      `PORT-SNAPSHOT {"stage":${JSON.stringify(stage)},"error":"no sample"}`
+  )
+}
+snapshot('test-file-start')
 
 /**
  * Runs the default-port fallback helpers at full fidelity wherever this
@@ -72,6 +97,7 @@ function run(script: string): { status: number | null; output: string } {
     timeout: 90_000,
     maxBuffer: 4 * 1024 * 1024
   })
+  snapshot('after-helper', script)
   return {
     status: direct.status,
     output: `${direct.stdout}\n${direct.stderr}`
@@ -114,7 +140,8 @@ async function runner(): Promise<
       directPorts = port80 === 'ok' && port443 === 'ok'
     }
     if (directPorts) return retryingWhenNothingRan(run)
-    if (port443 === 'EADDRINUSE') reportDefaultPortListener()
+    if (port80 === 'EADDRINUSE' || port443 === 'EADDRINUSE')
+      snapshot('failing-bind', `attempt ${String(attempt)}`)
     const namespace = probeNamespaces()
     if (namespace.available) return retryingWhenNothingRan(runInNamespace)
     console.error(

@@ -30,6 +30,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # Diagnostic only, never a result: who holds 80/443 (all TCP states,
+      # both families, owners by uid/session/start/lineage; test/port-snapshot.py)
+      # before this job's own code runs, after setup, and around the tests.
+      # The job-start sample also dates later samples (PORT_SNAPSHOT_JOB_START)
+      # and records whether the runner can create a private network namespace.
+      - name: Port snapshot at job start
+        continue-on-error: true
+        shell: bash
+        run: |
+          echo "PORT_SNAPSHOT_JOB_START=$(cut -d' ' -f1 /proc/uptime)" >> "$GITHUB_ENV"
+          sudo -n ss -Htanpe '( sport = :80 or sport = :443 )' > "$RUNNER_TEMP/ss-root.txt" || true
+          python3 -I test/port-snapshot.py --stage job-start --owners-from "$RUNNER_TEMP/ss-root.txt" --capabilities
+          if sudo -n unshare --net -- true; then echo 'PORT-CAPABILITY root-created network namespace: ok'; else echo 'PORT-CAPABILITY root-created network namespace: unavailable'; fi
       - name: Fail on CRLF line endings
         run: |
           if git grep -Il "$(printf '\r')"; then
@@ -63,6 +76,12 @@ jobs:
       - run: npm run lint
       - name: Allow unprivileged low-port binds for the default-port probe
         run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
+      - name: Port snapshot after setup
+        continue-on-error: true
+        shell: bash
+        run: |
+          sudo -n ss -Htanpe '( sport = :80 or sport = :443 )' > "$RUNNER_TEMP/ss-root.txt" || true
+          python3 -I test/port-snapshot.py --stage after-setup --owners-from "$RUNNER_TEMP/ss-root.txt"
       - name: Run the tests
         shell: bash
         run: |
@@ -373,10 +392,20 @@ jobs:
         with:
           node-version-file: package.json
           cache: npm
-      - name: Classify the port 443 listener at job start
+      # Diagnostic only, never a result: who holds 80/443 (all TCP states,
+      # both families, owners by uid/session/start/lineage; test/port-snapshot.py)
+      # before this job's own code runs, after setup, and around the tests.
+      # The job-start sample also dates later samples (PORT_SNAPSHOT_JOB_START)
+      # and records whether the runner can create a private network namespace.
+      - name: Port snapshot at job start
         if: contains(matrix.tests, 'default-ports')
         continue-on-error: true
-        run: node --input-type=module -e "import { reportDefaultPortListener } from './test/default-port-listener.mjs'; reportDefaultPortListener()"
+        shell: bash
+        run: |
+          echo "PORT_SNAPSHOT_JOB_START=$(cut -d' ' -f1 /proc/uptime)" >> "$GITHUB_ENV"
+          sudo -n ss -Htanpe '( sport = :80 or sport = :443 )' > "$RUNNER_TEMP/ss-root.txt" || true
+          python3 -I test/port-snapshot.py --stage job-start --owners-from "$RUNNER_TEMP/ss-root.txt" --capabilities
+          if sudo -n unshare --net -- true; then echo 'PORT-CAPABILITY root-created network namespace: ok'; else echo 'PORT-CAPABILITY root-created network namespace: unavailable'; fi
       # [PINTO] Every slice installs dependencies: Pinto's tests import
       # express, socket.io and peers, unlike zero-dependency Salutant.
       - run: npm ci
@@ -420,6 +449,13 @@ jobs:
           set -euo pipefail
           FIRST_FAIL_RUN_ID="$(node -e 'console.log(crypto.randomUUID())')"
           echo "FIRST_FAIL_RUN_ID=$FIRST_FAIL_RUN_ID" >> "$GITHUB_ENV"
+      - name: Port snapshot after setup
+        if: contains(matrix.tests, 'default-ports')
+        continue-on-error: true
+        shell: bash
+        run: |
+          sudo -n ss -Htanpe '( sport = :80 or sport = :443 )' > "$RUNNER_TEMP/ss-root.txt" || true
+          python3 -I test/port-snapshot.py --stage after-setup --owners-from "$RUNNER_TEMP/ss-root.txt"
       - name: Run Stryker
         shell: bash
         run: |
@@ -433,6 +469,13 @@ jobs:
             --mutate "${{ matrix.mutate }}" \
             --reporters clear-text,json --coverageAnalysis off \
             --concurrency 1 --timeoutMS ${{ matrix.browser == 'chromium' && 120000 || 20000 }}
+      - name: Port snapshot after Stryker
+        if: always() && contains(matrix.tests, 'default-ports')
+        continue-on-error: true
+        shell: bash
+        run: |
+          sudo -n ss -Htanpe '( sport = :80 or sport = :443 )' > "$RUNNER_TEMP/ss-root.txt" || true
+          python3 -I test/port-snapshot.py --stage after-stryker --owners-from "$RUNNER_TEMP/ss-root.txt"
       # Pinto configures no score gate (matching salutant): Stryker's
       # thresholds.break defaults to null and nothing here sets it, so no
       # score can fail a run. Fail closed on intent instead: every slice's
