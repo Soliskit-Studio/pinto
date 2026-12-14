@@ -13,7 +13,9 @@
 // A terminal record with clean=true is written ONLY when every wrapper-owned
 // step succeeded: reporter pre-import, spawn, READY handshake, drain, and
 // process-group cleanup confirmation. Any wrapper-owned failure -> clean=false
-// + exit 2 (shard must BLOCK). Ambiguous child exits (nonzero/signal with no
+// + exit 2 (shard must BLOCK). A test failure the test itself blames on its
+// infrastructure (reporter INFRA line) -> clean=false + exit 2 as well: it is
+// not a verdict on the mutant. Ambiguous child exits (nonzero/signal with no
 // fatal test event) -> clean=false + exit 2: this deliberately blocks genuine
 // mutant crashes whose cause is unclear (a deliberate, visible limitation).
 // Stryker's timeout SIGKILL leaves START + heartbeat only.
@@ -265,7 +267,7 @@ child.on('error', (err) => {
   void settle({ mode: 'spawn-failure', exitCode: 2, clean: false, error: `spawn: ${err.message}` })
 })
 
-// fd 3 protocol: READY, then FIRST-FAIL <json>.
+// fd 3 protocol: READY, then FIRST-FAIL <json> or INFRA <json>.
 const control = child.stdio[3]
 if (!(control instanceof Readable)) failClosed('control-channel-missing')
 control.setEncoding('utf8')
@@ -289,6 +291,12 @@ control.on('data', (/** @type {string} */ chunk) => {
       console.error('wrapper-v2: first fatal test failure; stopping the run')
       killGroup()
       void settle({ mode: 'stopped-at-first-failure', exitCode: 1, clean: true, fatalTest: fatal })
+    } else if (line.startsWith('INFRA')) {
+      if (fatal) continue
+      fatal = 'infra'
+      console.error('wrapper-v2: a test reported an infrastructure failure; blocking the run')
+      killGroup()
+      void settle({ mode: 'infra-failure', exitCode: 2, clean: false, error: `infra-failure ${line.slice('INFRA'.length).trim().slice(0, 500)}` })
     }
   }
 })

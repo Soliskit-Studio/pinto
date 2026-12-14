@@ -61,10 +61,15 @@ jobs:
         run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
       - run: npm run typecheck
       - run: npm run lint
-      - name: Allow unprivileged low-port binds for the default-port probe
-        run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
+      # The default-port tests bind the real ports 80 and 443 only inside
+      # private network namespaces (test/default-port-namespace.mjs), never on
+      # the host. Fail fast if this runner cannot create one.
+      - name: Check the private network namespace for the default-port tests
+        run: /usr/bin/sudo -n -- /usr/bin/unshare --net -- /usr/bin/true
       - name: Run the tests
         shell: bash
+        env:
+          PINTO_PORT_ISOLATION: required
         run: |
           set -o pipefail
           npm test 2>&1 | tee test-output.txt
@@ -382,12 +387,12 @@ jobs:
       - run: npm ci
       - run: sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
         if: matrix.browser == 'chromium'
-      # The default-port probe tests (index slices) bind ports 80/443
-      # directly; the same low-port allowance the main test job uses keeps
-      # them on that direct path instead of the test's namespace fallback.
-      - name: Allow unprivileged low-port binds for the default-port probe
-        if: contains(matrix.tests, 'default-ports')
-        run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
+      # The default-port tests bind the real ports 80 and 443 only inside
+      # private network namespaces (test/default-port-namespace.mjs), never on
+      # the host. Fail fast if this runner cannot create one.
+      - name: Check the private network namespace for the default-port tests
+        if: contains(matrix.tests, 'default-ports') || contains(matrix.tests, 'server-startup')
+        run: /usr/bin/sudo -n -- /usr/bin/unshare --net -- /usr/bin/true
       - run: |
           for attempt in 1 2 3; do
             if npx playwright install --with-deps chromium; then
@@ -422,6 +427,8 @@ jobs:
           echo "FIRST_FAIL_RUN_ID=$FIRST_FAIL_RUN_ID" >> "$GITHUB_ENV"
       - name: Run Stryker
         shell: bash
+        env:
+          PINTO_PORT_ISOLATION: required
         run: |
           set -euo pipefail
           config=()
