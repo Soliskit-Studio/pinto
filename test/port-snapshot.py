@@ -137,15 +137,41 @@ def socket_owners(inodes):
     return owners
 
 
-def root_view(path):
-    """inode -> [(comm, pid)] from a privileged `ss -Htanpe` output file."""
+def root_view(text):
+    """Only inode, process short name and PID, never endpoints or raw output."""
     named = {}
-    for line in (read(path) or "").splitlines():
+    for line in text.splitlines():
         inode = re.search(r"\bino:(\d+)", line)
         if inode:
-            for comm, pid in re.findall(r'\("([^"]*)",pid=(\d+),', line):
+            for comm, pid in re.findall(r'\("([^"\n]*)",pid=(\d+),', line):
                 named.setdefault(int(inode[1]), []).append((comm, int(pid)))
     return named
+
+
+def privileged_root_view():
+    """Run only the fixed OS socket query as root, never this script."""
+    try:
+        capture = subprocess.run(
+            [
+                "/usr/bin/sudo",
+                "-n",
+                "--",
+                "/usr/bin/ss",
+                "-HtanpeO",
+                "( sport = :80 or sport = :443 )",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            errors="replace",
+            timeout=2,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return type(e).__name__, {}
+    if capture.returncode != 0:
+        return f"exit {capture.returncode}", {}
+    return "ok", root_view(capture.stdout)
 
 
 def describe(pid):
@@ -197,6 +223,11 @@ def classify(entry, me, job_start):
 
 def snapshot(args):
     ports = [int(p) for p in args.ports.split(",")]
+    root_status, named = (
+        privileged_root_view() if args.privileged_owners else (None, {})
+    )
+    if args.owners_from:
+        named = root_view(read(args.owners_from) or "")
     me_stat = stat(os.getpid()) or {}
     me = {
         "pid": os.getpid(),
@@ -240,7 +271,16 @@ def snapshot(args):
     except OSError as e:
         sockets, result["socketTable"] = [], f"unavailable: {e.strerror}"
     owners = socket_owners({s["inode"] for s in sockets if s["inode"]})
-    named = root_view(args.owners_from) if args.owners_from else {}
+    if root_status is not None:
+        # Preserve the first privileged observation if a process exits before
+        # we can correlate it with the later socket table or /proc.
+        result["privilegedOwners"] = {
+            "status": root_status,
+            "byInode": {
+                inode: [{"comm": comm, "pid": pid} for comm, pid in owners_at_capture]
+                for inode, owners_at_capture in named.items()
+            },
+        }
     for entry in sockets:
         pids = sorted(owners.get(entry["inode"], ()))
         if not pids and entry["inode"] in named:
@@ -252,18 +292,29 @@ def snapshot(args):
         entry["owner"] = describe(pids[0]) if pids else None
         entry["class"] = classify(entry, me, job_start)
     for port in ports:
-        binds = {
-            "v4-any": bind_result(socket.AF_INET, "0.0.0.0", port),
-            "v4-loopback": bind_result(socket.AF_INET, "127.0.0.1", port),
-            "v6-any-only": bind_result(socket.AF_INET6, "::", port, 1),
-            "v6-any-dual": bind_result(socket.AF_INET6, "::", port, 0),
-        }
+        binds = (
+            {}
+            if args.observe_only
+            else {
+                "v4-any": bind_result(socket.AF_INET, "0.0.0.0", port),
+                "v4-loopback": bind_result(socket.AF_INET, "127.0.0.1", port),
+                "v6-any-only": bind_result(socket.AF_INET6, "::", port, 1),
+                "v6-any-dual": bind_result(socket.AF_INET6, "::", port, 0),
+            }
+        )
         here = [s for s in sockets if s["port"] == port]
         blocking = sorted({s["class"] for s in here if s["class"] != "time-wait"})
         in_use = "EADDRINUSE" in binds.values()
         result["ports"][str(port)] = {
             "bind": binds,
-            "verdict": blocking or (["no-socket"] if in_use else ["free"]),
+            "verdict": blocking
+            or (
+                ["not-probed"]
+                if args.observe_only
+                else ["no-socket"]
+                if in_use
+                else ["free"]
+            ),
             "sockets": here,
         }
     if args.capabilities:
@@ -297,14 +348,24 @@ def main():
     parser.add_argument("--stage", required=True)
     parser.add_argument("--note", default="")
     parser.add_argument("--ports", default="80,443")
-    parser.add_argument("--owners-from")
+    owner_view = parser.add_mutually_exclusive_group()
+    owner_view.add_argument("--owners-from")
+    owner_view.add_argument("--privileged-owners", action="store_true")
+    parser.add_argument("--observe-only", action="store_true")
     parser.add_argument("--capabilities", action="store_true")
     args = parser.parse_args()
     try:
         line = snapshot(args)
     except Exception as e:  # a diagnostic must never fail its caller
         line = {"stage": args.stage, "error": type(e).__name__}
-    print("PORT-SNAPSHOT " + json.dumps(line, separators=(",", ":")), flush=True)
+    encoded = "PORT-SNAPSHOT " + json.dumps(line, separators=(",", ":"))
+    if args.stage == "failing-bind" and os.environ.get("PINTO_PORT_FAILURE_LOG"):
+        try:
+            with open(os.environ["PINTO_PORT_FAILURE_LOG"], "a") as log:
+                log.write(encoded + "\n")
+        except OSError:
+            pass  # still report on stdout when capture cannot be saved
+    print(encoded, flush=True)
 
 
 if __name__ == "__main__":

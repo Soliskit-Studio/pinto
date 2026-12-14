@@ -43,6 +43,12 @@ jobs:
           sudo -n ss -Htanpe '( sport = :80 or sport = :443 )' > "$RUNNER_TEMP/ss-root.txt" || true
           python3 -I test/port-snapshot.py --stage job-start --owners-from "$RUNNER_TEMP/ss-root.txt" --capabilities
           if sudo -n unshare --net -- true; then echo 'PORT-CAPABILITY root-created network namespace: ok'; else echo 'PORT-CAPABILITY root-created network namespace: unavailable'; fi
+          capture_dir=$(mktemp -d "$RUNNER_TEMP/pinto-port-snapshots.XXXXXX")
+          echo "PINTO_PORT_DIAGNOSTICS=1" >> "$GITHUB_ENV"
+          echo "PINTO_PORT_FAILURE_LOG=$capture_dir/failures.log" >> "$GITHUB_ENV"
+          echo "PINTO_PORT_CAPTURE_DIR=$capture_dir" >> "$GITHUB_ENV"
+          bash .github/scripts/watch-default-ports.sh "$capture_dir" \
+            </dev/null >> "$capture_dir/periodic.log" 2>/dev/null &
       - name: Fail on CRLF line endings
         run: |
           if git grep -Il "$(printf '\r')"; then
@@ -87,6 +93,17 @@ jobs:
         run: |
           set -o pipefail
           npm test 2>&1 | tee test-output.txt
+      - name: Report default-port timeline
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          if [[ -z "${PINTO_PORT_CAPTURE_DIR:-}" ]]; then exit 0; fi
+          touch "$PINTO_PORT_CAPTURE_DIR/stop"
+          for sample in periodic failures; do
+            log="$PINTO_PORT_CAPTURE_DIR/$sample.log"
+            if [[ -f "$log" ]]; then grep '^PORT-SNAPSHOT ' "$log" || true; fi
+          done
       - name: Count the tests
         id: counts
         if: always()
@@ -406,6 +423,12 @@ jobs:
           sudo -n ss -Htanpe '( sport = :80 or sport = :443 )' > "$RUNNER_TEMP/ss-root.txt" || true
           python3 -I test/port-snapshot.py --stage job-start --owners-from "$RUNNER_TEMP/ss-root.txt" --capabilities
           if sudo -n unshare --net -- true; then echo 'PORT-CAPABILITY root-created network namespace: ok'; else echo 'PORT-CAPABILITY root-created network namespace: unavailable'; fi
+          capture_dir=$(mktemp -d "$RUNNER_TEMP/pinto-port-snapshots.XXXXXX")
+          echo "PINTO_PORT_DIAGNOSTICS=1" >> "$GITHUB_ENV"
+          echo "PINTO_PORT_FAILURE_LOG=$capture_dir/failures.log" >> "$GITHUB_ENV"
+          echo "PINTO_PORT_CAPTURE_DIR=$capture_dir" >> "$GITHUB_ENV"
+          bash .github/scripts/watch-default-ports.sh "$capture_dir" \
+            </dev/null >> "$capture_dir/periodic.log" 2>/dev/null &
       # [PINTO] Every slice installs dependencies: Pinto's tests import
       # express, socket.io and peers, unlike zero-dependency Salutant.
       - run: npm ci
@@ -476,6 +499,17 @@ jobs:
         run: |
           sudo -n ss -Htanpe '( sport = :80 or sport = :443 )' > "$RUNNER_TEMP/ss-root.txt" || true
           python3 -I test/port-snapshot.py --stage after-stryker --owners-from "$RUNNER_TEMP/ss-root.txt"
+      - name: Report default-port timeline
+        if: always() && contains(matrix.tests, 'default-ports')
+        continue-on-error: true
+        shell: bash
+        run: |
+          if [[ -z "${PINTO_PORT_CAPTURE_DIR:-}" ]]; then exit 0; fi
+          touch "$PINTO_PORT_CAPTURE_DIR/stop"
+          for sample in periodic failures; do
+            log="$PINTO_PORT_CAPTURE_DIR/$sample.log"
+            if [[ -f "$log" ]]; then grep '^PORT-SNAPSHOT ' "$log" || true; fi
+          done
       # Pinto configures no score gate (matching salutant): Stryker's
       # thresholds.break defaults to null and nothing here sets it, so no
       # score can fail a run. Fail closed on intent instead: every slice's

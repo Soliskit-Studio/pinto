@@ -11,9 +11,19 @@ const root = fileURLToPath(new URL('..', import.meta.url))
  * moment (test/port-snapshot.py). It never decides a result.
  */
 function snapshot(stage: string, note = ''): void {
+  const privilegedOwners =
+    stage === 'failing-bind' && process.env.PINTO_PORT_DIAGNOSTICS === '1'
   const result = spawnSync(
     'python3',
-    ['-I', 'test/port-snapshot.py', '--stage', stage, '--note', note],
+    [
+      '-I',
+      'test/port-snapshot.py',
+      '--stage',
+      stage,
+      '--note',
+      note,
+      ...(privilegedOwners ? ['--privileged-owners'] : [])
+    ],
     {
       cwd: root,
       encoding: 'utf8',
@@ -43,11 +53,16 @@ snapshot('test-file-start')
  */
 type BindProbe = 'ok' | 'EADDRINUSE' | 'EACCES' | 'EPERM' | 'other'
 
-function canBind(port: number): Promise<BindProbe> {
+function canBind(port: number, attempt: number): Promise<BindProbe> {
   return new Promise((resolve) => {
     const probe = net.createServer()
     probe.once('error', (error: NodeJS.ErrnoException) => {
       const { code } = error
+      if (code === 'EADDRINUSE')
+        snapshot(
+          'failing-bind',
+          `port ${String(port)}, attempt ${String(attempt)}`
+        )
       resolve(
         code === 'EADDRINUSE' || code === 'EACCES' || code === 'EPERM'
           ? code
@@ -135,13 +150,11 @@ async function runner(): Promise<
     let port80: BindProbe | 'not probed' = 'not probed'
     let port443: BindProbe | 'not probed' = 'not probed'
     if (directPorts === undefined) {
-      port80 = await canBind(80)
-      if (port80 === 'ok') port443 = await canBind(443)
+      port80 = await canBind(80, attempt)
+      if (port80 === 'ok') port443 = await canBind(443, attempt)
       directPorts = port80 === 'ok' && port443 === 'ok'
     }
     if (directPorts) return retryingWhenNothingRan(run)
-    if (port80 === 'EADDRINUSE' || port443 === 'EADDRINUSE')
-      snapshot('failing-bind', `attempt ${String(attempt)}`)
     const namespace = probeNamespaces()
     if (namespace.available) return retryingWhenNothingRan(runInNamespace)
     console.error(
