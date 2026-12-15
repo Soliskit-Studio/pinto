@@ -74,6 +74,7 @@ void describe('with the default settings', () => {
         const csp = response.headers.get('content-security-policy') ?? ''
         assert.match(csp, /default-src 'none'/, path)
         assert.match(csp, /script-src 'self';/, path)
+        assert.ok(csp.split('; ').includes("img-src 'self' blob:"), path)
         assert.match(csp, /frame-ancestors 'none'/, path)
         assert.match(csp, /connect-src 'self'/, path)
         assert.equal(
