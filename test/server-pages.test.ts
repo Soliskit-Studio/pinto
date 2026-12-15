@@ -170,6 +170,19 @@ void describe('page addresses', () => {
     assert.doesNotMatch(response.body, /ENOENT|\/public\//)
   })
 
+  void test('unknown addresses are not treated as room links', async () => {
+    for (const address of ['/help/room/', '/help/room/gallery.jpg']) {
+      const response = await rawGet(server, address)
+      assert.equal(response.status, 404, address)
+      assert.match(response.body, /Cannot GET/, address)
+      assert.doesNotMatch(
+        response.body,
+        /not a valid room name|Room names can use/,
+        address
+      )
+    }
+  })
+
   void test('the style sheet stays outside the page policy', async () => {
     const response = await rawGet(server, '/style.css')
     assert.equal(response.headers['content-security-policy'], undefined)
