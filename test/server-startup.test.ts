@@ -1,38 +1,16 @@
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import net from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { spawnIsolated } from './default-port-namespace.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 
 /** Child exits itself when its stdin closes; coverage flushes on that exit. */
 const exitWithParent =
   'data:text/javascript,process.stdin.on("end",()=>process.exit()).resume()'
-
-/** Loopback starts down in a fresh network namespace; bring it up. */
-const LO_UP = `python3 -c "import socket,fcntl,struct; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); ifr=struct.pack('16sH14s',b'lo',0,b''); res=fcntl.ioctl(s,0x8913,ifr); flags=struct.unpack('16sH14s',res)[1]; fcntl.ioctl(s,0x8914,struct.pack('16sH14s',b'lo',flags|1,b''))"`
-
-function namespacesAvailable(): boolean {
-  const check = spawnSync('unshare', ['-Urn', 'true'], { stdio: 'ignore' })
-  return check.status === 0
-}
-
-function canBind(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const probe = net.createServer()
-    probe.once('error', () => {
-      resolve(false)
-    })
-    probe.once('listening', () =>
-      probe.close(() => {
-        resolve(true)
-      })
-    )
-    probe.listen(port, '0.0.0.0')
-  })
-}
 
 interface Probe {
   output: () => string
@@ -42,14 +20,14 @@ interface Probe {
 
 /**
  * Runs src/index.ts with the given environment and extra --import hooks,
- * capturing its output. Namespace choices mirror default-ports.test.ts:
- * 'user-net-root' maps root inside (privileged binds work), 'user-net'
- * leaves the process unprivileged inside (low ports fail with EACCES).
+ * capturing its output. `isolated` runs it in a private network namespace
+ * of its own (default-port-namespace.mjs), for the checks that bind the
+ * real default port 443.
  */
 function startProbe(
   env: NodeJS.ProcessEnv,
   imports: string[] = [],
-  namespace: 'none' | 'user-net' | 'user-net-root' = 'none'
+  isolated = false
 ): Probe {
   const childEnv: NodeJS.ProcessEnv = {
     ...process.env,
@@ -58,25 +36,22 @@ function startProbe(
     ...env
   }
   delete childEnv.NODE_TEST_CONTEXT
-  const nodeArgs = [...imports.flatMap((i) => ['--import', i]), 'src/index.ts']
-  const quoted = nodeArgs.map((a) => `'${a}'`).join(' ')
-  const command = namespace === 'none' ? process.execPath : 'unshare'
-  const args =
-    namespace === 'none'
-      ? nodeArgs
-      : namespace === 'user-net-root'
-        ? [
-            '-Urn',
-            'bash',
-            '-c',
-            `${LO_UP} && exec ${process.execPath} ${quoted}`
-          ]
-        : ['-Un', process.execPath, ...nodeArgs]
-  const child = spawn(command, args, {
+  const argv = [
+    process.execPath,
+    ...imports.flatMap((i) => ['--import', i]),
+    'src/index.ts'
+  ]
+  const options = {
     cwd: root,
     env: childEnv,
-    stdio: ['pipe', 'pipe', 'pipe']
-  })
+    stdio: ['pipe', 'pipe', 'pipe'] as ['pipe', 'pipe', 'pipe']
+  }
+  const { child, settle } = isolated
+    ? spawnIsolated(argv, options)
+    : {
+        child: spawn(process.execPath, argv.slice(1), options),
+        settle: () => Promise.resolve()
+      }
   let output = ''
   child.stdout.setEncoding('utf8').on('data', (data: string) => {
     output += data
@@ -95,6 +70,7 @@ function startProbe(
     async stop() {
       child.stdin.end()
       await exited
+      await settle(output)
     }
   }
 }
@@ -110,33 +86,32 @@ async function waitForOutput(probe: Probe, text: string): Promise<void> {
   )
 }
 
-/** Binds 443 wherever this runner permits it, in a namespace otherwise. */
-async function defaultPortNamespace(): Promise<'none' | 'user-net-root'> {
-  if (await canBind(443)) return 'none'
-  if (!namespacesAvailable()) {
-    assert.fail('cannot bind 443 directly and user namespaces are unavailable')
-  }
-  return 'user-net-root'
-}
-
 void test('PORT unset falls back to the default port 443', async () => {
   const env: NodeJS.ProcessEnv = { ...process.env }
   delete env.PORT
-  const probe = startProbe(env, [exitWithParent], await defaultPortNamespace())
-  await waitForOutput(probe, 'Pinto listening on http://localhost:443')
-  assert.match(probe.output(), /PORT is not set, using the default port 443\./)
-  await probe.stop()
+  const probe = startProbe(env, [exitWithParent], true)
+  try {
+    await waitForOutput(probe, 'Pinto listening on http://localhost:443')
+    assert.match(
+      probe.output(),
+      /PORT is not set, using the default port 443\./
+    )
+  } finally {
+    await probe.stop()
+  }
 })
 
 void test('an empty PORT also falls back to the default port 443', async () => {
-  const probe = startProbe(
-    { PORT: '' },
-    [exitWithParent],
-    await defaultPortNamespace()
-  )
-  await waitForOutput(probe, 'Pinto listening on http://localhost:443')
-  assert.match(probe.output(), /PORT is not set, using the default port 443\./)
-  await probe.stop()
+  const probe = startProbe({ PORT: '' }, [exitWithParent], true)
+  try {
+    await waitForOutput(probe, 'Pinto listening on http://localhost:443')
+    assert.match(
+      probe.output(),
+      /PORT is not set, using the default port 443\./
+    )
+  } finally {
+    await probe.stop()
+  }
 })
 
 void test('a non-numeric PORT is refused with its own message', async () => {

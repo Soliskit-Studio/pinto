@@ -58,7 +58,7 @@
       "shard": "index-58-103",
       "target": "index",
       "mutate": "src/index.ts:59-118",
-      "tests": "test/server.test.ts test/default-ports.test.ts test/port-validation.test.ts",
+      "tests": "test/server.test.ts test/default-ports.test.ts test/port-validation.test.ts test/server-pages.test.ts",
       "browser": "chromium",
       "timeout": 45
     },

@@ -26,9 +26,14 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Check Playwright package version
         run: node -e "process.exit(require('playwright/package.json').version===require('./package-lock.json').packages['node_modules/playwright'].version?0:1)"
-      - name: Allow unprivileged low-port binds for the default-port probe
-        run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
+      # The default-port tests bind the real ports 80 and 443 only inside
+      # private network namespaces (test/default-port-namespace.mjs), never on
+      # the host. Fail fast if this runner cannot create one.
+      - name: Check the private network namespace for the default-port tests
+        run: /usr/bin/sudo -n -- /usr/bin/unshare --net -- /usr/bin/true
       - name: Generate the coverage map
+        env:
+          PINTO_PORT_ISOLATION: required
         run: node .github/scripts/write-coverage-map.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
