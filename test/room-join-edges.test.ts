@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { io } from 'socket.io-client'
 import { eventually } from './helpers.ts'
 import {
@@ -602,5 +603,68 @@ void test('the 20th call waiting for the roster answer is refused, with the reas
     )
   } finally {
     for (const socket of sockets) socket.disconnect()
+  }
+})
+
+void test('an answer or candidate with no matching call is ignored', async () => {
+  const room = await openRoom('stray-signals', [
+    heldJoinAnswer,
+    recordRoomCalls
+  ])
+  const ghost = io(ready(server, 'server').url, {
+    transports: ['websocket'],
+    forceNew: true
+  })
+  const pageErrors: string[] = []
+  room.page.on('pageerror', (error) => pageErrors.push(String(error)))
+  try {
+    await new Promise<void>((resolve) => {
+      ghost.emit('join-room', room.name, 'ghost', () => {
+        resolve()
+      })
+    })
+    await join(room)
+
+    // An answer for a call that never existed is dropped, not crashed on
+    ghost.emit('signal', 'ghost', room.peerId, {
+      type: 'answer',
+      connectionId: 'mc_ghost',
+      sdp: 'v=0'
+    })
+    // A candidate for a call that never existed is dropped the same way
+    ghost.emit('signal', 'ghost', room.peerId, {
+      type: 'candidate',
+      connectionId: 'mc_ghost',
+      candidate: {
+        candidate: 'candidate:0 1 udp 1 0.0.0.0 9 typ host',
+        sdpMid: '0',
+        sdpMLineIndex: 0
+      }
+    })
+    // The room still works: a real offer right after reaches the page
+    ghost.emit('signal', 'ghost', room.peerId, {
+      type: 'offer',
+      connectionId: 'mc_ghost',
+      sdp: 'v=0'
+    })
+    await eventually(
+      () => incomingCalls(room.page).then((ids) => ids.includes('ghost')),
+      true
+    )
+    // An answer naming a different connection than the waiting call is dropped
+    ghost.emit('signal', 'ghost', room.peerId, {
+      type: 'answer',
+      connectionId: 'mc_other',
+      sdp: 'v=0'
+    })
+    await sleep(500)
+    assert.deepEqual(pageErrors, [])
+    assert.equal((await controls(room.page)).error, null)
+    assert.equal(
+      await incomingCalls(room.page).then((ids) => ids.includes('ghost')),
+      true
+    )
+  } finally {
+    ghost.disconnect()
   }
 })
