@@ -9,7 +9,11 @@ import {
 } from './room-state.js'
 import { Call } from './room-call.js'
 import { randomId, selfId, socket } from './room-pairing.js'
-import { config, PENDING_CALL_TIMEOUT_MS } from './room-config.js'
+import {
+  config,
+  PENDING_CALL_TIMEOUT_MS,
+  refreshConfig
+} from './room-config.js'
 import { clearError, showError } from './room-errors.js'
 import { errorReason, outgoing } from './room-media.js'
 import { attendees } from './room-elements.js'
@@ -25,11 +29,13 @@ const MAX_EARLY_CALLS = 19
 
 /**
  * Places a call to a member. Nothing is placed when the browser cannot
- * start the connection.
+ * start the connection. Settings that have outlived the TURN credentials'
+ * hour are refreshed first, so a long-open page never offers expired ones.
  * @param {string} peerId
- * @returns {Call | undefined}
+ * @returns {Promise<Call | undefined>}
  */
-export function startCall(peerId) {
+export async function startCall(peerId) {
+  await refreshConfig()
   const call = new Call({
     peer: peerId,
     connectionId: `mc_${randomId()}`,
@@ -81,15 +87,25 @@ export function addCall(call, { retry = false } = {}) {
     )
     removeCall(peerId)
     if (!attempt) return
-    const fresh = startCall(peerId)
-    if (fresh) {
+    void (async () => {
+      const fresh = await startCall(peerId)
+      if (!fresh) {
+        showError(
+          'Connection problem',
+          'The fresh call attempt could not be started.'
+        )
+        return
+      }
+      // The refresh wait can interleave with leaving the room or the
+      // member's own departure
+      if (!state.joined || !roomPeers.has(peerId)) {
+        retireCall(fresh)
+        return
+      }
       addCall(fresh, { retry: false })
-    } else {
-      showError(
-        'Connection problem',
-        'The fresh call attempt could not be started.'
-      )
-    }
+    })().catch(() => {
+      // startCall reports a failed start itself; nothing more to show
+    })
   }, PENDING_CALL_TIMEOUT_MS)
   calls.set(call.peer, { call, video, timer, retry })
   call.on('stream', (/** @type {MediaStream} */ stream) => {
@@ -205,16 +221,26 @@ function findCall(peerId, connectionId) {
   )
 }
 
+/** Whether the page is in the room, read fresh after a wait */
+function inRoom() {
+  return state.joined
+}
+
 /**
  * @param {string} peerId
  * @param {string} connectionId
  * @param {string} sdp
  */
-function receiveOffer(peerId, connectionId, sdp) {
+async function receiveOffer(peerId, connectionId, sdp) {
   // A page outside the room takes no calls
   if (!state.joined) return
   // A repeated offer for a call already here changes nothing
   if (findCall(peerId, connectionId)) return
+  // The settings, and with them the TURN credentials, are refreshed before
+  // they configure a new connection
+  await refreshConfig()
+  // The refresh wait can interleave with leaving the room or a repeat offer
+  if (!inRoom() || findCall(peerId, connectionId)) return
   const call = new Call({
     peer: peerId,
     connectionId,
@@ -259,7 +285,7 @@ socket.on(
       /** @type {Record<string, unknown>} */ (message)
     if (typeof connectionId !== 'string') return
     if (type === 'offer' && typeof sdp === 'string') {
-      receiveOffer(from, connectionId, sdp)
+      void receiveOffer(from, connectionId, sdp)
     } else if (type === 'answer' && typeof sdp === 'string') {
       const call = calls.get(from)?.call
       if (call?.connectionId === connectionId) call.handleAnswer(sdp)
