@@ -23,6 +23,10 @@ const REFRESH_MS = 1_000
 interface Served {
   count: number
   fail: boolean
+  /** Serves connection settings RTCPeerConnection rejects instead */
+  badIce: boolean
+  /** Serves this pending-call timeout when positive, so a call times out fast */
+  pendingMs: number
   /** The first answer is delayed this long, so a test can load settings late */
   delayFirstMs: number
   /** Answers from this sequence number on wait until release is called */
@@ -33,6 +37,8 @@ interface Served {
 const newServed = (): Served => ({
   count: 0,
   fail: false,
+  badIce: false,
+  pendingMs: 0,
   delayFirstMs: 0,
   holdFrom: 0,
   release: []
@@ -93,10 +99,16 @@ async function openRoomPage(state: Served, room: string): Promise<Page> {
     await route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({
-        iceServers: [
-          { urls: `stun:config-${String(state.count)}.invalid:3478` }
-        ],
-        timings: { configRefreshMs: REFRESH_MS }
+        iceServers: state.badIce
+          ? [{ urls: 42 }]
+          : [{ urls: `stun:config-${String(state.count)}.invalid:3478` }],
+        timings:
+          state.pendingMs > 0
+            ? {
+                configRefreshMs: REFRESH_MS,
+                pendingCallTimeoutMs: state.pendingMs
+              }
+            : { configRefreshMs: REFRESH_MS }
       })
     })
   })
@@ -371,4 +383,140 @@ void test('an unanswered refetch keeps the current settings and logs the cause',
     'Connection settings could not be loaded (no answer within 10 seconds).'
   )
   assert.equal(entries[0]?.hasCause, true)
+})
+
+/** The error the page shows, when one is shown */
+const errorText = (page: Page): Promise<string | null> =>
+  page.evaluate(() => {
+    const shown = document.getElementById('error') as HTMLElement
+    return shown.hidden === true ? null : shown.textContent
+  })
+
+/** The state of every connection the page built, oldest first */
+const connectionStates = (page: Page): Promise<string[]> =>
+  page.evaluate(() =>
+    window.recorded.peerConnections.map(
+      (connection) => connection.connectionState
+    )
+  )
+
+void test('an offer that cannot be answered shows the failure', async () => {
+  const state = { ...newServed(), badIce: true }
+  const room = 'unanswerable-offer'
+  const member = io(ready(server, 'server').url, {
+    transports: ['websocket'],
+    forceNew: true,
+    reconnection: false
+  })
+  rawMembers.push(member)
+  await new Promise<void>((resolve, reject) => {
+    member.once('connect', () => {
+      resolve()
+    })
+    member.once('connect_error', reject)
+  })
+  const memberId = randomUUID()
+  const from = outputLength()
+  member.emit('join-room', room, memberId)
+  await waitForOutput(`user: ${memberId} - joined: ${room}`, from)
+  const one = await openRoomPage(state, room)
+  await joinRoom(one, room)
+  await sleep(300)
+  // The existing member's offer cannot be answered on the served settings
+  member.emit('signal', memberId, await pageId(one), {
+    type: 'offer',
+    connectionId: 'mc_bad',
+    sdp: 'v=0'
+  })
+  await eventually(
+    () => errorText(one),
+    "Connection problemA call could not be answered: Failed to construct 'RTCPeerConnection': '42' is not a valid URL.",
+    15_000
+  )
+})
+
+void test('a member leaving during the settings refresh gets no call', async () => {
+  const state = { ...newServed(), holdFrom: 2 }
+  const room = 'refresh-departure'
+  const one = await openRoomPage(state, room)
+  await joinRoom(one, room)
+  await sleep(REFRESH_MS + 500)
+  // The member joins and leaves again while the page's refetch is held
+  const member = io(ready(server, 'server').url, {
+    transports: ['websocket'],
+    forceNew: true,
+    reconnection: false
+  })
+  rawMembers.push(member)
+  await new Promise<void>((resolve, reject) => {
+    member.once('connect', () => {
+      resolve()
+    })
+    member.once('connect_error', reject)
+  })
+  const memberId = randomUUID()
+  const from = outputLength()
+  member.emit('join-room', room, memberId)
+  await waitForOutput(`user: ${memberId} - joined: ${room}`, from)
+  await eventually(() => Promise.resolve(state.count), 2, 15_000)
+  // Let the call placement reach the shared wait, then take the member away
+  await sleep(300)
+  member.disconnect()
+  const gone = outputLength()
+  await waitForOutput(`user: ${memberId} - left: ${room}`, gone)
+  for (const release of state.release.splice(0)) release()
+  // The built call is retired on the post-refresh check, never added
+  await eventually(
+    () => connectionStates(one).then((states) => states.length),
+    1,
+    15_000
+  )
+  await eventually(() => connectionStates(one), ['closed'], 15_000)
+  assert.equal(state.count, 2)
+})
+
+void test('a member leaving during the retried call refresh gets no fresh call', async () => {
+  const state = { ...newServed(), holdFrom: 3, pendingMs: 2_000 }
+  const room = 'retry-departure'
+  const one = await openRoomPage(state, room)
+  await joinRoom(one, room)
+  await sleep(REFRESH_MS + 500)
+  // The member joins; the page calls it on refreshed settings (answer 2)
+  const member = io(ready(server, 'server').url, {
+    transports: ['websocket'],
+    forceNew: true,
+    reconnection: false
+  })
+  rawMembers.push(member)
+  await new Promise<void>((resolve, reject) => {
+    member.once('connect', () => {
+      resolve()
+    })
+    member.once('connect_error', reject)
+  })
+  const memberId = randomUUID()
+  const from = outputLength()
+  member.emit('join-room', room, memberId)
+  await waitForOutput(`user: ${memberId} - joined: ${room}`, from)
+  await eventually(() => Promise.resolve(state.count), 2, 15_000)
+  // The pending call times out; the retry's own refetch (answer 3) is held
+  await eventually(() => Promise.resolve(state.count), 3, 15_000)
+  // The member leaves while the retry waits on the held refresh
+  await sleep(300)
+  member.disconnect()
+  const gone = outputLength()
+  await waitForOutput(`user: ${memberId} - left: ${room}`, gone)
+  for (const release of state.release.splice(0)) release()
+  await eventually(
+    () => errorText(one),
+    'Call connectionA call could not be established in time. Trying once more.',
+    15_000
+  )
+  // A wrongly-added fresh call would time out and replace the notice
+  await sleep(state.pendingMs + 500)
+  assert.equal(
+    await errorText(one),
+    'Call connectionA call could not be established in time. Trying once more.'
+  )
+  assert.equal(state.count, 3)
 })
