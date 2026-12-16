@@ -80,10 +80,12 @@ async function openRoomPage(state: Served, room: string): Promise<Page> {
   context.setDefaultTimeout(10_000)
   contexts.push(context)
   await context.addInitScript(record)
+  const page = await context.newPage()
+  await page.clock.install()
   await context.route('**/config', async (route) => {
     state.count += 1
     if (state.count === 1 && state.delayFirstMs > 0) {
-      await sleep(state.delayFirstMs)
+      await page.clock.runFor(state.delayFirstMs)
     }
     if (state.fail) {
       await route.fulfill({
@@ -112,9 +114,9 @@ async function openRoomPage(state: Served, room: string): Promise<Page> {
       })
     })
   })
-  const page = await context.newPage()
   await page.goto(`/room/${room}`)
   await page.locator('#call:enabled').waitFor()
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100)
   return page
 }
 
@@ -218,7 +220,7 @@ void test('calls placed together share one refetch', async () => {
   const room = 'shared-refetch'
   const one = await openRoomPage(state, room)
   await joinRoom(one, room)
-  await sleep(REFRESH_MS + 500)
+  await one.clock.runFor(REFRESH_MS + 500)
   // Two members join while the page's one refetch is still held
   await joinRaw(room)
   await joinRaw(room)
@@ -258,7 +260,7 @@ void test('a call placed past the settings deadline refetches them first', async
   const one = await openRoomPage(state, room)
   await joinRoom(one, room)
   // Past the one-second test deadline, the settings are stale
-  await sleep(REFRESH_MS + 500)
+  await one.clock.runFor(REFRESH_MS + 500)
   const two = await openRoomPage(state, room)
   await joinRoom(two, room)
   // Page one refreshes (answer 3) before building its call to the joiner
@@ -289,7 +291,8 @@ void test('a call answered past the settings deadline refetches them first', asy
     [[['stun:config-2.invalid:3478']]],
     15_000
   )
-  await sleep(REFRESH_MS + 500)
+  await staying.clock.runFor(REFRESH_MS + 500)
+  await rejoining.clock.runFor(REFRESH_MS + 500)
   // The rejoin makes the staying page call again: it refreshes (answer 3)
   // before placing the call, and the rejoining page refreshes (answer 4)
   // before answering it
@@ -326,7 +329,8 @@ void test('a call placed with fresh settings does not refetch them', async () =>
     15_000
   )
   // Two deadlines pass with the call up: no further request is made
-  await sleep(2 * REFRESH_MS + 500)
+  await one.clock.runFor(2 * REFRESH_MS + 500)
+  await two.clock.runFor(2 * REFRESH_MS + 500)
   assert.equal(state.count, 2)
 })
 
@@ -336,7 +340,7 @@ void test('a failed refetch keeps the current settings for the call', async () =
   const one = await openRoomPage(state, room)
   const loggedErrors = watchConsoleErrors(one)
   await joinRoom(one, room)
-  await sleep(REFRESH_MS + 500)
+  await one.clock.runFor(REFRESH_MS + 500)
   state.fail = true
   // A member joins over a raw socket; the page's refetch fails, and the
   // call still starts on the settings the page already had
@@ -365,10 +369,11 @@ void test('an unanswered refetch keeps the current settings and logs the cause',
   const one = await openRoomPage(state, room)
   const loggedErrors = watchConsoleErrors(one)
   await joinRoom(one, room)
-  await sleep(REFRESH_MS + 500)
+  await one.clock.runFor(REFRESH_MS + 500)
   // The second answer is held past the page's ten-second request budget
   await joinRaw(room)
   await eventually(() => Promise.resolve(state.count), 2, 15_000)
+  await one.clock.runFor(10_001)
   // Once the refresh gives up, the kept settings still build the call
   await eventually(
     () => callServers(one),
@@ -440,7 +445,7 @@ void test('a member leaving during the settings refresh gets no call', async () 
   const room = 'refresh-departure'
   const one = await openRoomPage(state, room)
   await joinRoom(one, room)
-  await sleep(REFRESH_MS + 500)
+  await one.clock.runFor(REFRESH_MS + 500)
   // The member joins and leaves again while the page's refetch is held
   const member = io(ready(server, 'server').url, {
     transports: ['websocket'],
@@ -480,7 +485,7 @@ void test('a member leaving during the retried call refresh gets no fresh call',
   const room = 'retry-departure'
   const one = await openRoomPage(state, room)
   await joinRoom(one, room)
-  await sleep(REFRESH_MS + 500)
+  await one.clock.runFor(REFRESH_MS + 500)
   // The member joins; the page calls it on refreshed settings (answer 2)
   const member = io(ready(server, 'server').url, {
     transports: ['websocket'],
@@ -499,7 +504,9 @@ void test('a member leaving during the retried call refresh gets no fresh call',
   member.emit('join-room', room, memberId)
   await waitForOutput(`user: ${memberId} - joined: ${room}`, from)
   await eventually(() => Promise.resolve(state.count), 2, 15_000)
+  await eventually(() => callServers(one), [[['stun:config-2.invalid:3478']]])
   // The pending call times out; the retry's own refetch (answer 3) is held
+  await one.clock.runFor(state.pendingMs + 1)
   await eventually(() => Promise.resolve(state.count), 3, 15_000)
   // The member leaves while the retry waits on the held refresh
   await sleep(300)
@@ -512,8 +519,9 @@ void test('a member leaving during the retried call refresh gets no fresh call',
     'Call connectionA call could not be established in time. Trying once more.',
     15_000
   )
+  await eventually(() => connectionStates(one), ['closed', 'closed'])
   // A wrongly-added fresh call would time out and replace the notice
-  await sleep(state.pendingMs + 500)
+  await one.clock.runFor(state.pendingMs + 500)
   assert.equal(
     await errorText(one),
     'Call connectionA call could not be established in time. Trying once more.'

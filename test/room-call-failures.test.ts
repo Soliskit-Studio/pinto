@@ -1,6 +1,5 @@
 // Call failure checks: media update failures, call loss, remote departure and pending-call timeout.
 import assert from 'node:assert/strict'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { test } from 'node:test'
 import { eventually } from './helpers.ts'
 import {
@@ -689,6 +688,8 @@ void test('a call kept through transport loss survives the same session when the
 void test('a call that never establishes ends visibly with exactly one fresh attempt', async () => {
   const a = await openRoom('pending-timeout', [recordRoomCalls])
   const b = await openRoom('pending-timeout', [neverAnswerCalls])
+  await a.page.clock.install()
+  await a.page.clock.pauseAt((await a.page.evaluate(() => Date.now())) + 100)
   await join(a)
   await join(b)
   // No media ever flows, so the roster status is not the signal here: the
@@ -702,6 +703,7 @@ void test('a call that never establishes ends visibly with exactly one fresh att
     1
   )
   // The stuck attempt ends visibly, then exactly one fresh attempt is placed
+  await a.page.clock.runFor(2_001)
   await eventually(
     async () => (await controls(a.page)).error,
     'Call connection: A call could not be established in time. Trying once more.'
@@ -715,11 +717,12 @@ void test('a call that never establishes ends visibly with exactly one fresh att
     2
   )
   // The fresh attempt times out as well: visible end, and no third attempt
+  await a.page.clock.runFor(2_001)
   await eventually(
     async () => (await controls(a.page)).error,
     'Call connection: A call could not be established in time. The call ended.'
   )
-  await sleep(2_500)
+  await a.page.clock.runFor(2_500)
   assert.equal(
     await a.page.evaluate(
       (id) => window.outgoingConns.filter((conn) => conn.peer === id).length,
