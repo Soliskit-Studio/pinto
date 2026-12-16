@@ -336,15 +336,25 @@ socket.on(
     // A rejoining member starts a new session and its page closed every
     // call when its room connection dropped: the kept call is one-sided, and
     // adding the fresh call retires it without a failure notice
-    const call = startCall(peerId)
-    if (!call) {
-      showError(
-        'Connection problem',
-        'The call to the person who just joined could not be started.'
-      )
-      return
-    }
-    addCall(call, { retry: true })
+    void (async () => {
+      const call = await startCall(peerId)
+      if (!call) {
+        showError(
+          'Connection problem',
+          'The call to the person who just joined could not be started.'
+        )
+        return
+      }
+      // The refresh wait can interleave with leaving the room or the
+      // member's own departure
+      if (!state.joined || !roomPeers.has(peerId)) {
+        retireCall(call)
+        return
+      }
+      addCall(call, { retry: true })
+    })().catch(() => {
+      // startCall reports a failed start itself; nothing more to show
+    })
   }
 )
 

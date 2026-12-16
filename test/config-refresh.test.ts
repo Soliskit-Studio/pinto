@@ -1,0 +1,307 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { after, afterEach, before, test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { io, type Socket } from 'socket.io-client'
+import type { Browser, BrowserContext, Page } from 'playwright'
+import {
+  eventually,
+  launchBrowser,
+  record,
+  startServer,
+  type Server
+} from './helpers.ts'
+
+// REQ 35: a call placed or answered once the connection settings have
+// served their refresh deadline refetches /config first, a failed refetch
+// keeps the current settings, and settings younger than the deadline are
+// not refetched. The served test timings name a one-second deadline, so a
+// short wait stands in for the production fifteen minutes.
+
+const REFRESH_MS = 1_000
+
+interface Served {
+  count: number
+  fail: boolean
+  /** The first answer is delayed this long, so a test can load settings late */
+  delayFirstMs: number
+  /** Answers from this sequence number on wait until release is called */
+  holdFrom: number
+  release: (() => void)[]
+}
+
+const newServed = (): Served => ({
+  count: 0,
+  fail: false,
+  delayFirstMs: 0,
+  holdFrom: 0,
+  release: []
+})
+
+let server: Server | undefined
+let browser: Browser | undefined
+const contexts: BrowserContext[] = []
+const rawMembers: Socket[] = []
+
+function ready<T>(resource: T | undefined, name: string): T {
+  assert.ok(resource, `${name} setup did not complete`)
+  return resource
+}
+
+before(async () => {
+  ;[server, browser] = await Promise.all([startServer(), launchBrowser()])
+})
+after(async () => {
+  await browser?.close()
+  await server?.stop()
+})
+afterEach(async () => {
+  for (const member of rawMembers.splice(0)) member.disconnect()
+  await Promise.all(contexts.splice(0).map((context) => context.close()))
+})
+
+/**
+ * A room page behind the test's own /config answers: every answer names its
+ * own sequence number in the STUN address, so a connection's configuration
+ * says which answer it was built from. The fail switch makes every later
+ * answer an HTTP 500. Each page gets its own context, as the room lock
+ * refuses a second page that shares the first page's storage.
+ */
+async function openRoomPage(state: Served, room: string): Promise<Page> {
+  const context = await ready(browser, 'browser').newContext({
+    baseURL: ready(server, 'server').url
+  })
+  context.setDefaultTimeout(10_000)
+  contexts.push(context)
+  await context.addInitScript(record)
+  await context.route('**/config', async (route) => {
+    state.count += 1
+    if (state.count === 1 && state.delayFirstMs > 0) {
+      await sleep(state.delayFirstMs)
+    }
+    if (state.fail) {
+      await route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'config unavailable' })
+      })
+      return
+    }
+    if (state.holdFrom > 0 && state.count >= state.holdFrom) {
+      await new Promise<void>((resolve) => state.release.push(resolve))
+    }
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        iceServers: [
+          { urls: `stun:config-${String(state.count)}.invalid:3478` }
+        ],
+        timings: { configRefreshMs: REFRESH_MS }
+      })
+    })
+  })
+  const page = await context.newPage()
+  await page.goto(`/room/${room}`)
+  await page.locator('#call:enabled').waitFor()
+  return page
+}
+
+/** The id the page presents to the room */
+const pageId = (page: Page): Promise<string> =>
+  page.evaluate(async () => {
+    const address = '/room-pairing.js'
+    const loaded = (await import(address)) as { selfId: string }
+    return loaded.selfId
+  })
+
+const outputLength = (): number => ready(server, 'server').output().length
+
+const waitForOutput = (text: string, from: number): Promise<void> =>
+  ready(server, 'server').waitForOutput(text, from)
+
+/** Presses Join and waits until the server has the page in the room */
+async function joinRoom(page: Page, room: string): Promise<void> {
+  const from = outputLength()
+  await page.click('#call')
+  await waitForOutput(`user: ${await pageId(page)} - joined: ${room}`, from)
+}
+
+/** Presses Leave and waits until the server has the page out of the room */
+async function leaveRoom(page: Page, room: string): Promise<void> {
+  const from = outputLength()
+  await page.click('#call')
+  await waitForOutput(`user: ${await pageId(page)} - left: ${room}`, from)
+}
+
+/** The STUN addresses behind every connection the page created, oldest first */
+const callServers = (page: Page): Promise<string[][][]> =>
+  page.evaluate(() =>
+    window.recorded.peerConnections.map((connection) =>
+      (connection.getConfiguration().iceServers ?? []).map((iceServer) =>
+        [iceServer.urls].flat()
+      )
+    )
+  )
+
+/** Whether the page shows no error */
+const errorHidden = (page: Page): Promise<boolean> =>
+  page.evaluate(
+    () => (document.getElementById('error') as HTMLElement).hidden === true
+  )
+
+/** A member that joins over a raw socket, with no page of its own */
+async function joinRaw(room: string): Promise<void> {
+  const member = io(ready(server, 'server').url, {
+    transports: ['websocket'],
+    forceNew: true,
+    reconnection: false
+  })
+  rawMembers.push(member)
+  await new Promise<void>((resolve, reject) => {
+    member.once('connect', () => {
+      resolve()
+    })
+    member.once('connect_error', reject)
+  })
+  const memberId = randomUUID()
+  const from = outputLength()
+  member.emit('join-room', room, memberId)
+  await waitForOutput(`user: ${memberId} - joined: ${room}`, from)
+}
+
+void test('calls placed together share one refetch', async () => {
+  const state = { ...newServed(), holdFrom: 2 }
+  const room = 'shared-refetch'
+  const one = await openRoomPage(state, room)
+  await joinRoom(one, room)
+  await sleep(REFRESH_MS + 500)
+  // Two members join while the page's one refetch is still held
+  await joinRaw(room)
+  await joinRaw(room)
+  await eventually(() => Promise.resolve(state.count), 2, 15_000)
+  // Let both call placements reach the shared wait before releasing it
+  await sleep(300)
+  for (const release of state.release.splice(0)) release()
+  // Both calls are built from the single shared answer
+  await eventually(
+    () => callServers(one),
+    [[['stun:config-2.invalid:3478']], [['stun:config-2.invalid:3478']]],
+    15_000
+  )
+  assert.equal(state.count, 2)
+})
+
+void test('settings loaded late are not refetched before the deadline', async () => {
+  const state = { ...newServed(), delayFirstMs: 2_000 }
+  const room = 'late-load'
+  // The settings answer lands about two seconds into the page's life
+  const one = await openRoomPage(state, room)
+  await joinRoom(one, room)
+  // The call that follows is well inside the freshness window: the age of
+  // the settings, not the age of the page, decides
+  await joinRaw(room)
+  await eventually(
+    () => callServers(one),
+    [[['stun:config-1.invalid:3478']]],
+    15_000
+  )
+  assert.equal(state.count, 1)
+})
+
+void test('a call placed past the settings deadline refetches them first', async () => {
+  const state = newServed()
+  const room = 'stale-outgoing'
+  const one = await openRoomPage(state, room)
+  await joinRoom(one, room)
+  // Past the one-second test deadline, the settings are stale
+  await sleep(REFRESH_MS + 500)
+  const two = await openRoomPage(state, room)
+  await joinRoom(two, room)
+  // Page one refreshes (answer 3) before building its call to the joiner
+  await eventually(
+    () => callServers(one),
+    [[['stun:config-3.invalid:3478']]],
+    15_000
+  )
+  // Page two answered with its own just-loaded settings: no fourth request
+  assert.equal(state.count, 3)
+})
+
+void test('a call answered past the settings deadline refetches them first', async () => {
+  const state = newServed()
+  const room = 'stale-incoming'
+  const staying = await openRoomPage(state, room)
+  await joinRoom(staying, room)
+  const rejoining = await openRoomPage(state, room)
+  await joinRoom(rejoining, room)
+  // The fresh call between them settles on the first two answers
+  await eventually(
+    () => callServers(staying),
+    [[['stun:config-1.invalid:3478']]],
+    15_000
+  )
+  await eventually(
+    () => callServers(rejoining),
+    [[['stun:config-2.invalid:3478']]],
+    15_000
+  )
+  await sleep(REFRESH_MS + 500)
+  // The rejoin makes the staying page call again: it refreshes (answer 3)
+  // before placing the call, and the rejoining page refreshes (answer 4)
+  // before answering it
+  await leaveRoom(rejoining, room)
+  await joinRoom(rejoining, room)
+  await eventually(
+    async () => (await callServers(staying)).at(-1),
+    [['stun:config-3.invalid:3478']],
+    15_000
+  )
+  await eventually(
+    async () => (await callServers(rejoining)).at(-1),
+    [['stun:config-4.invalid:3478']],
+    15_000
+  )
+  assert.equal(state.count, 4)
+})
+
+void test('a call placed with fresh settings does not refetch them', async () => {
+  const state = newServed()
+  const room = 'fresh-settings'
+  const one = await openRoomPage(state, room)
+  await joinRoom(one, room)
+  const two = await openRoomPage(state, room)
+  await joinRoom(two, room)
+  await eventually(
+    () => callServers(one),
+    [[['stun:config-1.invalid:3478']]],
+    15_000
+  )
+  await eventually(
+    () => callServers(two),
+    [[['stun:config-2.invalid:3478']]],
+    15_000
+  )
+  // Two deadlines pass with the call up: no further request is made
+  await sleep(2 * REFRESH_MS + 500)
+  assert.equal(state.count, 2)
+})
+
+void test('a failed refetch keeps the current settings for the call', async () => {
+  const state = newServed()
+  const room = 'stale-failure'
+  const one = await openRoomPage(state, room)
+  await joinRoom(one, room)
+  await sleep(REFRESH_MS + 500)
+  state.fail = true
+  // A member joins over a raw socket; the page's refetch fails, and the
+  // call still starts on the settings the page already had
+  await joinRaw(room)
+  // The failed refetch is the second request; the kept settings build the call
+  await eventually(() => Promise.resolve(state.count), 2, 15_000)
+  await eventually(
+    () => callServers(one),
+    [[['stun:config-1.invalid:3478']]],
+    15_000
+  )
+  assert.equal(await errorHidden(one), true)
+})
