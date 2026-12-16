@@ -149,6 +149,38 @@ const errorHidden = (page: Page): Promise<boolean> =>
     () => (document.getElementById('error') as HTMLElement).hidden === true
   )
 
+/**
+ * The page's console.error entries: the first argument's text plus the
+ * error argument's message and whether it carries a cause.
+ */
+function watchConsoleErrors(
+  page: Page
+): () => Promise<{ text: string; message: string; hasCause: boolean }[]> {
+  const pending: Promise<{
+    text: string
+    message: string
+    hasCause: boolean
+  }>[] = []
+  page.on('console', (message) => {
+    if (message.type() !== 'error') return
+    const args = message.args()
+    if (args.length < 2) return
+    pending.push(
+      Promise.all([
+        args[0].jsonValue(),
+        args[1].evaluate((error: unknown) => {
+          const asError = error as { message?: unknown; cause?: unknown }
+          return {
+            message: String(asError.message),
+            hasCause: asError.cause !== undefined
+          }
+        })
+      ]).then(([text, info]) => ({ text: String(text), ...info }))
+    )
+  })
+  return () => Promise.all(pending)
+}
+
 /** A member that joins over a raw socket, with no page of its own */
 async function joinRaw(room: string): Promise<void> {
   const member = io(ready(server, 'server').url, {
@@ -290,6 +322,7 @@ void test('a failed refetch keeps the current settings for the call', async () =
   const state = newServed()
   const room = 'stale-failure'
   const one = await openRoomPage(state, room)
+  const loggedErrors = watchConsoleErrors(one)
   await joinRoom(one, room)
   await sleep(REFRESH_MS + 500)
   state.fail = true
@@ -304,4 +337,38 @@ void test('a failed refetch keeps the current settings for the call', async () =
     15_000
   )
   assert.equal(await errorHidden(one), true)
+  // The failure is logged with the server's answer as its reason
+  const entries = await loggedErrors()
+  assert.equal(entries.length, 1)
+  assert.equal(entries[0]?.text, 'Connection settings could not be refreshed')
+  assert.equal(
+    entries[0]?.message,
+    'Connection settings could not be loaded (500).'
+  )
+})
+
+void test('an unanswered refetch keeps the current settings and logs the cause', async () => {
+  const state = { ...newServed(), holdFrom: 2 }
+  const room = 'stale-silence'
+  const one = await openRoomPage(state, room)
+  const loggedErrors = watchConsoleErrors(one)
+  await joinRoom(one, room)
+  await sleep(REFRESH_MS + 500)
+  // The second answer is held past the page's ten-second request budget
+  await joinRaw(room)
+  await eventually(() => Promise.resolve(state.count), 2, 15_000)
+  // Once the refresh gives up, the kept settings still build the call
+  await eventually(
+    () => callServers(one),
+    [[['stun:config-1.invalid:3478']]],
+    20_000
+  )
+  const entries = await loggedErrors()
+  assert.equal(entries.length, 1)
+  assert.equal(entries[0]?.text, 'Connection settings could not be refreshed')
+  assert.equal(
+    entries[0]?.message,
+    'Connection settings could not be loaded (no answer within 10 seconds).'
+  )
+  assert.equal(entries[0]?.hasCause, true)
 })
