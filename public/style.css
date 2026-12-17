@@ -384,3 +384,50 @@ input::placeholder {
     max-height: 480px;
   }
 }
+
+/* Error entries use h2 and p so the page keeps one h1; keep the look the
+   error box had when its entries were h1 and h2. */
+#error h2 {
+  font-size: 1.5rem;
+  line-height: 2rem;
+  padding-top: 6rem;
+}
+
+#error p {
+  font-size: 1.125rem;
+  line-height: 1.75rem;
+  text-align: center;
+}
+
+@media (min-width: 414px) {
+  #error h2 {
+    padding-top: 3rem;
+    font-size: 1.875rem;
+    line-height: 2.25rem;
+  }
+
+  #error p {
+    font-size: 1.25rem;
+    line-height: 1.75rem;
+  }
+}
+
+@media (min-width: 568px) {
+  #error h2,
+  #error p {
+    text-align: right;
+    padding-right: 2rem;
+  }
+}
+
+@media (min-width: 768px) {
+  #error h2 {
+    font-size: 3rem;
+    line-height: 1;
+  }
+
+  #error p {
+    font-size: 1.5rem;
+    line-height: 2rem;
+  }
+}

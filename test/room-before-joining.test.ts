@@ -265,6 +265,13 @@ void describe('before joining', () => {
 
   void test('clearing the photo warning keeps a page error that is still showing', async () => {
     const { page } = await openRoom('photo-keeps-page-error')
+    // REQ 36: the room status and both types of error are live regions,
+    // and the preview and error headings are named without another h1.
+    assert.equal(await page.getByRole('status').getAttribute('id'), 'status')
+    assert.equal(
+      await page.locator('video#self').getAttribute('aria-label'),
+      'Your video'
+    )
     await page.evaluate(() => {
       setTimeout(() => {
         throw new Error('still broken')
@@ -287,6 +294,19 @@ void describe('before joining', () => {
     await eventually(
       async () => (await shown())?.includes('Photo') ?? false,
       true
+    )
+    const alert = page.getByRole('alert')
+    assert.equal(await alert.getAttribute('id'), 'error')
+    assert.equal(await page.getByRole('heading', { level: 1 }).count(), 1)
+    assert.equal(
+      await alert
+        .getByRole('heading', { level: 2, name: 'Page error' })
+        .count(),
+      1
+    )
+    assert.equal(
+      await alert.getByRole('heading', { level: 2, name: 'Photo' }).count(),
+      1
     )
     await page.setInputFiles('#photo', image('blue', 100, 50))
     await eventually(

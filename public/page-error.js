@@ -5,8 +5,8 @@
   const createEntry = () => {
     const entry = document.createElement('div')
     entry.id = 'page-error'
-    const heading = document.createElement('h1')
-    const detail = document.createElement('h2')
+    const heading = document.createElement('h2')
+    const detail = document.createElement('p')
     entry.append(heading, detail)
     return { entry, heading, detail }
   }
