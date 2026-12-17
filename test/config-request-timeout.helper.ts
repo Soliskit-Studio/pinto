@@ -224,7 +224,7 @@ export const errorDetail = (page: Page): Promise<string | null> =>
   page.evaluate(() => {
     const box = document.getElementById('error') as HTMLElement
     if (box.hidden) return null
-    const detail = box.querySelector('#page-error h2')
+    const detail = box.querySelector('#page-error > p')
     return detail === null ? null : detail.textContent
   })
 
