@@ -1,6 +1,0 @@
-glob_matcher: doublestar
-pre-commit:
-  commands:
-    prettier:
-      glob: '**/*.{css,html,js,json,md,mjs,ts,yaml,yml}'
-      run: ./node_modules/.bin/prettier --check -- {staged_files}

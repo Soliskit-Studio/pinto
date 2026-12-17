@@ -209,7 +209,7 @@ jobs:
               src/*|public/*|types/*|test/*|.github/*) verdict=full ;;
               docs/requirements.md) verdict=full ;;  # requirements contract; REQ IDs cited by tests
               package.json|package-lock.json|render.yaml) verdict=full ;;
-              tsconfig.json|tsconfig.client.json|eslint.config.mjs|.prettierrc.json|.prettierignore|ruff.toml|lefthook.yml) verdict=full ;;
+              tsconfig.json|tsconfig.client.json|eslint.config.mjs|.prettierrc.json|.prettierignore|ruff.toml) verdict=full ;;
               .gitignore) verdict=full ;;
               *) echo "$1" >> "$RUNNER_TEMP/unmatched.list" ;;
             esac
