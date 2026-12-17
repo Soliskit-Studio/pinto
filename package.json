@@ -12,6 +12,7 @@
     "typecheck": "tsc && tsc -p tsconfig.client.json",
     "lint": "eslint .",
     "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "test:slow": "node --test --test-timeout=120000 test/slow/*.test.ts"
   },
   "dependencies": {
