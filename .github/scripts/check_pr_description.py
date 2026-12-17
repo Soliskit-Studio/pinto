@@ -1,4 +1,4 @@
-"""Proposed structural checker. Pure data only; no network or repository effects."""
+"""Live structural checker. Pure data only; no network or repository effects."""
 
 import re
 
@@ -8,20 +8,91 @@ CLASSES = (
     "Bug Fix",
     "Intentional Change",
     "Clarification",
+    "Test Change",
     "No Class Needed",
 )
 
 
-def check(body, changed_paths, template):
+NEEDS_CLASS_PREFIXES = ("public/", "tests/")
+TEST_CHANGE_FIELDS = ("Requirement or contract", "Related tests")
+NO_EVIDENCE = frozenset({"n/a", "na", "none", "not applicable", "no", "tbd", "todo"})
+
+# Older forms can still be open in GitHub. Their unfilled prompts stay invalid.
+LEGACY_PROMPTS = {
+    "Behavior": (
+        "does this change the sign-in flow, code or proof handling, or the app's session boundary? if so, which requirement entries changed in the same commit?",
+        "does this change what callers see, do, share or control, or how the server handles a call? if so, which requirement entries changed in the same commit?",
+        "does this change what the player sees or does? if so, which tests changed in the same commit?",
+        "does this change what the player sees, does, saves or can load? if so, which requirement entries changed in the same commit?",
+        "does this change what the project does or what its users see? if so, which requirement entries changed in the same commit?",
+        "does this change what the tools accept, record, publish or verify? if so, which contract entries changed in the same commit?",
+        "does this change what visitors see or do? if so, which tests changed in the same commit?",
+    ),
+    "Protection": (
+        "does this loosen, remove or move a runtime check, or a check that proves one works? if so, which contract change allows it and what replaces it, or which check proves the same input still gets the same outcome at the same boundary? types don't count.",
+        "does this loosen, remove or move a runtime check, or a test that proves one works? if so, what replaces it, or which test proves the same input still gets the same outcome at the same boundary?",
+        "does this loosen, remove or move a runtime check, or a test that proves one works? if so, which requirement change allows it and what replaces it, or which test proves the same input still gets the same outcome at the same boundary? types don't count.",
+    ),
+    "Gates": (
+        "does this lower or remove a gate in qa-1 to qa-6? that is not allowed.",
+        "does this lower or remove an existing check? that is not allowed.",
+        "does this lower or remove the existing build and behavior-test workflow? that is not allowed.",
+        "does this lower or remove the existing check, review, privacy or zero-cost gates? that is not allowed.",
+        "does this lower or remove the existing test, review, privacy or zero-cost gates? that is not allowed.",
+    ),
+    "Description": (
+        "is any new behavior covered by a test? behavior that isn't has no guarantee.",
+        "is any new behavior described by a contract entry and a check? behavior that isn't has no guarantee.",
+        "is any new behavior described by a requirement entry and a test? behavior that isn't has no guarantee.",
+    ),
+}
+
+
+def test_path_matcher(policy):
+    if not isinstance(policy, dict) or set(policy) != {"test_prefixes", "test_files"}:
+        raise ValueError("Invalid description policy fields.")
+    for key, is_prefix in (("test_prefixes", True), ("test_files", False)):
+        values = policy[key]
+        if (
+            not isinstance(values, list)
+            or any(
+                not isinstance(path, str)
+                or not path
+                or path.endswith("/") != is_prefix
+                or any(
+                    part in {"", ".", ".."}
+                    for part in path.removesuffix("/").split("/")
+                )
+                or path.startswith(("public/", ".github/workflows/"))
+                for path in values
+            )
+            or len(set(values)) != len(values)
+        ):
+            raise ValueError("Invalid description test paths.")
+    prefixes = ("tests/", *policy["test_prefixes"])
+    files = frozenset(policy["test_files"])
+    return lambda path: path.startswith(prefixes) or path in files
+
+
+def check(body, changed_paths, template, policy=None):
     errors = []
-    # Proposed restricted grammar: do not certify Markdown whose presentation
+    is_test = test_path_matcher(
+        policy
+        if policy is not None
+        else {
+            "test_prefixes": [],
+            "test_files": [],
+        }
+    )
+    paths = tuple(changed_paths)
+    # Restricted grammar: do not certify Markdown whose presentation
     # can turn apparent fields into code or hidden HTML. Comments are ignored.
-    visible = re.sub(r"<!--.*?-->", "", body, flags=re.S)
+    visible = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
     if "<!--" in visible or "-->" in visible:
         errors.append("Close every HTML comment before the required description.")
     body = visible
-    template = re.sub(r"<!--.*?-->", "", template, flags=re.S)
-    if re.search(r"^ {0,3}(?:`{3,}|~{3,})", body, re.M):
+    template = re.sub(r"<!--.*?-->", "", template, flags=re.DOTALL)
+    if re.search(r"^ {0,3}(?:`{3,}|~{3,})", body, re.MULTILINE):
         errors.append("Code fences are not supported in the required description.")
     if any(
         line.strip()
@@ -31,12 +102,14 @@ def check(body, changed_paths, template):
         errors.append("Indented code is not supported in the required description.")
     if re.search(r"</?[A-Za-z][^>]*>", body):
         errors.append("HTML elements are not supported in the required description.")
-    if re.search(r"^#{3,}\s", body, re.M):
+    if re.search(r"^#{3,}\s", body, re.MULTILINE):
         errors.append("Nested headings are not supported in the required description.")
 
     def section(text, title):
         found = re.findall(
-            r"^## " + re.escape(title) + r"\s*\n(.*?)(?=^## |\Z)", text, re.M | re.S
+            r"^## " + re.escape(title) + r"\s*\n(.*?)(?=^## |\Z)",
+            text,
+            re.MULTILINE | re.DOTALL,
         )
         return found
 
@@ -47,20 +120,35 @@ def check(body, changed_paths, template):
     if what and not what[0].strip():
         errors.append("Answer What this changes.")
     classes = section(body, "Class")
+    selected = []
     if classes:
-        selected = re.findall(r"^\s*[*-] \[[xX]\] \*\*([^*]+):\*\*", classes[0], re.M)
+        selected = re.findall(
+            r"^\s*[*-] \[[xX]\] \*\*([^*]+):\*\*", classes[0], re.MULTILINE
+        )
         if not selected or any(c not in CLASSES for c in selected):
             errors.append("Select one or more recognized classes.")
         if len(set(selected)) != len(selected):
             errors.append("Do not repeat a selected class.")
         if "No Class Needed" in selected and len(selected) != 1:
             errors.append("No Class Needed cannot be combined with another class.")
+        code = sorted(p for p in paths if p.startswith(NEEDS_CLASS_PREFIXES))
+        if "No Class Needed" in selected and code:
+            errors.append(
+                "No Class Needed is for pull requests with no project code; "
+                "this one changes " + ", ".join(code[:3]) + "."
+            )
+        if "Test Change" in selected and (
+            len(selected) != 1 or not paths or not all(map(is_test, paths))
+        ):
+            errors.append("Test Change must stand alone and change only test paths.")
     review = section(body, "Review questions")
     original = section(template, "Review questions")
 
     def answers(text):
         return re.findall(
-            r"^\s*[*-] \*\*([^*]+):\*\*\s*(.*?)(?=^\s*[*-] \*\*|\Z)", text, re.M | re.S
+            r"^\s*[*-] \*\*([^*]+):\*\*\s*(.*?)(?=^\s*[*-] \*\*|\Z)",
+            text,
+            re.MULTILINE | re.DOTALL,
         )
 
     original_answers = dict(answers(original[0])) if original else {}
@@ -70,6 +158,18 @@ def check(body, changed_paths, template):
             found = [a.strip() for k, a in fields if k == label]
             if len(found) != 1:
                 errors.append("Keep exactly one " + label + " answer.")
-            elif not found[0] or found[0] == original_answers.get(label, "").strip():
+            elif not found[0] or " ".join(found[0].casefold().split()) in (
+                " ".join(original_answers.get(label, "").casefold().split()),
+                *LEGACY_PROMPTS[label],
+            ):
                 errors.append("Replace the " + label + " prompt with an answer.")
+        if "Test Change" in selected:
+            for label in TEST_CHANGE_FIELDS:
+                found = [a.strip() for k, a in fields if k == label]
+                if (
+                    len(found) != 1
+                    or not re.search(r"[\w]", found[0])
+                    or found[0].lower().strip(" .!") in NO_EVIDENCE
+                ):
+                    errors.append("Name the " + label.lower() + " for Test Change.")
     return errors
