@@ -20,7 +20,8 @@ name: Dependency updates
 # their prefix). `npm outdated --all` feeds the summary report only.
 on:
   schedule:
-    - cron: "22 15 * * *"
+    - cron: "22 7 * * *" # 7:22 AM Los Angeles time
+      timezone: "America/Los_Angeles"
   workflow_dispatch:
 
 permissions:
@@ -35,10 +36,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: package.json
           cache: npm
@@ -78,7 +79,7 @@ jobs:
           git config user.name "${BASH_REMATCH[1]}"
           git config user.email "${BASH_REMATCH[2]}"
           cp package-lock.json /tmp/lock-after.json   # placeholder; replaced if update changes anything
-          BRANCH="maintenance/deps-$(date +%Y%m%d)-tree"
+          BRANCH="maintenance/deps-$(date +%Y%m%d)-r${GITHUB_RUN_ID}-a${GITHUB_RUN_ATTEMPT}-tree"
           git checkout -b "$BRANCH"
           npm update --save=false --ignore-scripts --no-audit --no-fund
           if git diff --quiet package.json package-lock.json; then
@@ -159,7 +160,7 @@ jobs:
           }
           git config user.name "${BASH_REMATCH[1]}"
           git config user.email "${BASH_REMATCH[2]}"
-          BRANCH="maintenance/deps-$(date +%Y%m%d)-direct"
+          BRANCH="maintenance/deps-$(date +%Y%m%d)-r${GITHUB_RUN_ID}-a${GITHUB_RUN_ATTEMPT}-direct"
           git checkout -b "$BRANCH" origin/main
           # Each package's existing declaration style is preserved: a bare
           # `npm install pkg@x.y.z` rewrites exact pins and tilde ranges as
@@ -236,7 +237,7 @@ jobs:
           while read -r spec || [ -n "$spec" ]; do
             [ -n "$spec" ] || continue
             pkg="${spec%@*}"; want="${spec##*@}"
-            BRANCH="maintenance/deps-$(date +%Y%m%d)-major-${pkg//[@\/]/-}"
+            BRANCH="maintenance/deps-$(date +%Y%m%d)-r${GITHUB_RUN_ID}-a${GITHUB_RUN_ATTEMPT}-major-${pkg//[@\/]/-}"
             git checkout -b "$BRANCH" origin/main
             # Declaration style preserved exactly as in track B.
             old=$(node -p "const p=require('./package.json'); (p.dependencies||{})['$pkg'] || (p.devDependencies||{})['$pkg'] || ''")

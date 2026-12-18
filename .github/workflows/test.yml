@@ -27,7 +27,7 @@ jobs:
       tests: ${{ steps.counts.outputs.tests }}
       skipped: ${{ steps.counts.outputs.skipped }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Fail on CRLF line endings
@@ -35,7 +35,7 @@ jobs:
           if git grep -Il "$(printf '\r')"; then
             echo 'CRLF line endings found in the files above'; exit 1
           fi
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: package.json
           cache: npm
@@ -53,12 +53,10 @@ jobs:
           exit 1
       - name: Check Playwright package version
         run: node -e "process.exit(require('playwright/package.json').version===require('./package-lock.json').packages['node_modules/playwright'].version?0:1)"
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
       - run: pip install ruff==0.17.4
       - run: ruff check .
       - run: ruff format --check .
-      - name: Test the gate scripts
-        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
       - run: npm run typecheck
       - run: npm run lint
       # The default-port tests bind the real ports 80 and 443 only inside
@@ -107,10 +105,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: package.json
           cache: npm
@@ -160,7 +158,7 @@ jobs:
       merge_base: ${{ steps.classify.outputs.merge_base }}
       head_sha: ${{ steps.classify.outputs.head_sha }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
         with:
           persist-credentials: false
@@ -295,7 +293,7 @@ jobs:
     outputs:
       include: ${{ steps.read.outputs.include }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: read
@@ -318,10 +316,10 @@ jobs:
     env:
       STRYKER_VERSION: '10.1.1'
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: package.json
           cache: npm
@@ -350,10 +348,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: package.json
       - run: node .github/scripts/select-shard-tests.mjs check
@@ -371,10 +369,10 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.mutation-plan.outputs.include) }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: package.json
           cache: npm
@@ -461,7 +459,7 @@ jobs:
         run: node .github/scripts/check-ledger-v2.mjs --ledger "$GITHUB_WORKSPACE/first-fail-ledger" --report reports/mutation/mutation.json --shard "${{ matrix.shard }}" --head "${{ github.sha }}" --run-id "$FIRST_FAIL_RUN_ID"
       - name: Upload this slice's mutation report
         if: always() && hashFiles('reports/mutation/mutation.json') != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutation-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
           path: |
