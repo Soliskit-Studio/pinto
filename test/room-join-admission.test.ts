@@ -260,6 +260,12 @@ void test('a Join pending when the room connection dies uncleanly is retired and
   await room.page.waitForFunction(
     () => !document.querySelector<HTMLButtonElement>('#call')?.disabled
   )
+  // The connection opens on polling and then moves to WebSocket. A close
+  // during that move waits for it to finish, so the room lock could be
+  // granted first; once on WebSocket, the close below is immediate
+  await room.page.waitForFunction(
+    () => window.roomSocket.io.engine.transport.name === 'websocket'
+  )
 
   // Admission is Pending while the room-lock step runs; the transport
   // drops abruptly in the same task, before any Join packet can leave
