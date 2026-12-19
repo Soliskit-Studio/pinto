@@ -1,0 +1,62 @@
+{
+  "public/element.js": {
+    "lines": 100,
+    "functions": 100
+  },
+  "public/home.js": {
+    "lines": 91.75,
+    "functions": 33.33
+  },
+  "public/ordinal.js": {
+    "lines": 100,
+    "functions": 100
+  },
+  "public/page-error.js": {
+    "lines": 83.33,
+    "functions": 100
+  },
+  "public/room-admission.js": {
+    "lines": 97.73,
+    "functions": 100
+  },
+  "public/room-call.js": {
+    "lines": 94.53,
+    "functions": 100
+  },
+  "public/room-calls.js": {
+    "lines": 92.38,
+    "functions": 100
+  },
+  "public/room-config.js": {
+    "lines": 100,
+    "functions": 100
+  },
+  "public/room-elements.js": {
+    "lines": 100,
+    "functions": null
+  },
+  "public/room-errors.js": {
+    "lines": 100,
+    "functions": 100
+  },
+  "public/room-media.js": {
+    "lines": 100,
+    "functions": 100
+  },
+  "public/room-pairing.js": {
+    "lines": 100,
+    "functions": 100
+  },
+  "public/room-render.js": {
+    "lines": 100,
+    "functions": 100
+  },
+  "public/room-state.js": {
+    "lines": 100,
+    "functions": null
+  },
+  "public/room.js": {
+    "lines": 100,
+    "functions": null
+  }
+}
