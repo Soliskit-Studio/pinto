@@ -30,12 +30,13 @@ const MAX_EARLY_CALLS = 19
 /**
  * Places a call to a member. Nothing is placed when the browser cannot
  * start the connection. Settings that have outlived the TURN credentials'
- * hour are refreshed first, so a long-open page never offers expired ones.
+ * hour are refreshed first, so a long-open page never offers expired ones,
+ * and a page that joined before it had relays fetches them first.
  * @param {string} peerId
  * @returns {Promise<Call | undefined>}
  */
 export async function startCall(peerId) {
-  await refreshConfig()
+  await refreshConfig(socket.id)
   const call = new Call({
     peer: peerId,
     connectionId: `mc_${randomId()}`,
@@ -238,7 +239,7 @@ async function receiveOffer(peerId, connectionId, sdp) {
   if (findCall(peerId, connectionId)) return
   // The settings, and with them the TURN credentials, are refreshed before
   // they configure a new connection
-  await refreshConfig()
+  await refreshConfig(socket.id)
   // The refresh wait can interleave with leaving the room or a repeat offer
   if (!inRoom() || findCall(peerId, connectionId)) return
   const call = new Call({

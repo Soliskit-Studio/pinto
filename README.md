@@ -32,7 +32,7 @@ Open [http://localhost:4000](http://localhost:4000). Type a room name, or press 
 
 ## How a call works
 
-1. The room page fetches `/config` for the STUN and TURN servers.
+1. The room page fetches `/config` for the STUN and TURN servers. With Twilio set, the TURN relay credentials come only after **Join**: the page's first call fetches `/config` again, naming its room connection, and the server adds the relays only for a connection that holds an id in a room.
 2. It picks a random peer id and connects to Socket.IO.
 3. **Join** sends the room name and peer id. The server rejects an id already held by another connection in the same room, returns the room roster, and tells existing members about the newcomer. The page answers calls only from that roster.
 4. Media usually flows directly between browsers, or through a TURN relay when a direct link is blocked. **Leave** stops capture and reconnects the room socket; when the server sees a disconnect, it tells the room which ids that connection owned.
@@ -70,13 +70,15 @@ Before joining, the camera and microphone buttons choose how you join; they do n
 
 With neither Twilio setting, or if the request to Twilio fails or does not answer within 5 seconds, the server returns Google's public STUN server. With exactly one of the two set, the server prints an error and exits instead of starting. A direct connection may work without a relay. Networks that block it need a TURN relay.
 
+Twilio charges for every minute a relay carries, so the server gives relay credentials only to a page whose room connection holds an id in a room, and to each address at most 20 times a minute. Every `/config` answer is marked `no-store`, and the credentials last one hour.
+
 ## Endpoints
 
 | Path                          | Description                                                                      |
 | ----------------------------- | -------------------------------------------------------------------------------- |
 | `/`                           | Home page                                                                        |
 | `/room/<name>`                | Room page                                                                        |
-| `/config`                     | `{ iceServers }` for the client                                                  |
+| `/config`                     | `{ iceServers }` for the client, with relays only for a joined connection        |
 | `/socket.io`                  | Socket.IO, with `join-room`, `signal`, `user-connected`, and `user-disconnected` |
 | `/socket.io/socket.io.min.js` | Socket.IO browser client, served by Socket.IO                                    |
 
@@ -111,7 +113,7 @@ Node's built-in test runner runs every `test/*.test.ts` file. Like the server, t
 | `test/contrast.test.ts`         | Text contrast of the pages' controls                                                                                 |
 | `test/pinch-zoom.test.ts`       | Pages allow pinch zoom                                                                                               |
 | `test/video-width.test.ts`      | Remote video and room name fit the page width                                                                        |
-| `test/config-*.test.ts`         | The `/config` request timeout and the join retry timings                                                             |
+| `test/config-*.test.ts`         | The `/config` request timeout, the join retry timings, and relays only for joined connections                        |
 | `test/timings-defaults.test.ts` | The default join retry cadence                                                                                       |
 | `test/room-*.test.ts`           | The room page, by topic: joining, calls, admission and reconnects, camera, failures                                  |
 | `test/room-fixtures.ts`         | Shared pages, rooms and in-page recorders for the room tests                                                         |

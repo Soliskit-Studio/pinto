@@ -3,7 +3,11 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
 import { Server as SocketServer, type Socket } from 'socket.io'
-import { getIceServers, missingTwilioSetting } from './ice-servers.ts'
+import {
+  getIceServers,
+  missingTwilioSetting,
+  PUBLIC_STUN
+} from './ice-servers.ts'
 import { escapeLogId } from './escape-log-id.ts'
 
 function resolvePort(): number {
@@ -120,22 +124,81 @@ app.get('/room/:roomId', (_req, res) => {
   res.set(PAGE_HEADERS)
   res.sendFile('room.html', { root: publicDir })
 })
-app.get('/config', async (_req, res) => {
-  res.json({
-    iceServers: await getIceServers(),
-    // Shortened timings for the test suite, served only when it asks.
-    ...(process.env.PINTO_TEST_TIMINGS
-      ? {
-          timings: {
-            joinRetryMs: 200,
-            requestTimeoutMs: 500,
-            transportRetryDelayMs: 50,
-            transportRetryDelayMaxMs: 100,
-            pendingCallTimeoutMs: 2_000
-          }
-        }
-      : {})
-  })
+// Shortened timings for the test suite, served only when it asks.
+const TEST_TIMINGS = process.env.PINTO_TEST_TIMINGS
+  ? {
+      timings: {
+        joinRetryMs: 200,
+        requestTimeoutMs: 500,
+        transportRetryDelayMs: 50,
+        transportRetryDelayMaxMs: 100,
+        pendingCallTimeoutMs: 2_000
+      }
+    }
+  : {}
+
+// Twilio relays cost money for every minute they carry, so their
+// credentials go only to a page whose room connection holds an id in a
+// room. Startup refuses half a Twilio setup, so the account id alone says
+// whether relays are configured. A page names its room connection in this
+// header; the connection's id is known only to that page and the server.
+const RELAY_CONFIGURED = Boolean(process.env.TWILIO_ACCOUNT_SID)
+const RELAY_SOCKET_HEADER = 'x-pinto-socket'
+
+// Room connections that hold at least one id, by connection id
+const socketsInRooms = new Set<string>()
+
+// Each address gets at most this many relay answers a minute. A page asks
+// once after it joins and then about every fifteen minutes, so the cap
+// leaves room for a household or an office behind one address while
+// bounding what one address can draw. The counts start over each minute,
+// so they never hold more than a minute of addresses.
+const RELAY_ANSWERS_PER_MINUTE = 20
+let relayWindowEnd = 0
+let relayAnswers = new Map<string, number>()
+
+function allowRelayAnswer(address: string): boolean {
+  const now = performance.now()
+  if (now >= relayWindowEnd) {
+    relayWindowEnd = now + 60_000
+    relayAnswers = new Map()
+  }
+  const count = (relayAnswers.get(address) ?? 0) + 1
+  relayAnswers.set(address, count)
+  return count <= RELAY_ANSWERS_PER_MINUTE
+}
+
+// On Render the server sits behind one proxy, which names the browser's
+// address in X-Forwarded-For; trusting that one hop keys the relay cap on
+// each browser instead of on the proxy. Elsewhere no proxy is trusted.
+if (process.env.RENDER_EXTERNAL_HOSTNAME !== undefined) {
+  app.set('trust proxy', 1)
+}
+
+app.get('/config', async (req, res) => {
+  // The answer can carry relay credentials, so no cache keeps it
+  res.set('Cache-Control', 'no-store')
+  if (!RELAY_CONFIGURED) {
+    res.json({ iceServers: PUBLIC_STUN, ...TEST_TIMINGS })
+    return
+  }
+  if (!socketsInRooms.has(req.get(RELAY_SOCKET_HEADER) ?? '')) {
+    // Before a page joins it gets the public STUN server and a note that
+    // relays follow once its room connection holds an id
+    res.json({
+      iceServers: PUBLIC_STUN,
+      relayAfterJoin: true,
+      ...TEST_TIMINGS
+    })
+    return
+  }
+  if (!allowRelayAnswer(String(req.ip))) {
+    res.status(429).set('Retry-After', '60').json({
+      error: 'Too many requests for connection settings. Try again soon.'
+    })
+    return
+  }
+  res.json({ iceServers: await getIceServers(), ...TEST_TIMINGS })
 })
 
 // Who is in each room: roomId -> (userId -> socket id that joined with it)
@@ -293,6 +356,7 @@ io.on('connection', (socket: Socket) => {
       epoch += 1
       epochs.set(userId, epoch)
       joinedIds++
+      socketsInRooms.add(socket.id)
       console.log(
         `${socket.id} - user: ${escapeLogId(userId)} - joined: ${room}`
       )
@@ -337,6 +401,7 @@ io.on('connection', (socket: Socket) => {
   })
 
   socket.on('disconnect', (reason) => {
+    socketsInRooms.delete(socket.id)
     for (const [roomId, members] of rooms) {
       for (const [userId, socketId] of members) {
         if (socketId === socket.id) {

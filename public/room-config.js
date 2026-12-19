@@ -29,7 +29,10 @@ function configTiming(configJson, key, fallback) {
 // network.
 const CONFIG_REQUEST_TIMEOUT_MS = 10_000
 
-/** @type {{ iceServers: RTCIceServer[] }} */
+// relayAfterJoin marks settings served before this page's room connection
+// held an id: the server gives Twilio relay credentials only to a joined
+// connection, so the first call after joining fetches the settings again.
+/** @type {{ iceServers: RTCIceServer[], relayAfterJoin?: boolean }} */
 export let config = { iceServers: [] }
 
 // Test suites can ask the server for shortened timings; production serves
@@ -58,16 +61,22 @@ let configLoadedAt = 0
 
 /**
  * Request the connection settings and publish them to the live bindings.
- * Rejects with the same errors the blocking load produced.
+ * Rejects with the same errors the blocking load produced. With the room
+ * connection's id, the server can see that this page has joined and add its
+ * relay servers.
+ * @param {string} [socketId]
  */
-async function loadConfig() {
+async function loadConfig(socketId) {
   const configController = new AbortController()
   const configTimer = setTimeout(() => {
     configController.abort()
   }, CONFIG_REQUEST_TIMEOUT_MS)
   try {
     const configResponse = await fetch('/config', {
-      signal: configController.signal
+      signal: configController.signal,
+      ...(socketId === undefined
+        ? {}
+        : { headers: { 'X-Pinto-Socket': socketId } })
     })
     if (!configResponse.ok) {
       throw Error(
@@ -75,7 +84,10 @@ async function loadConfig() {
       )
     }
     const configJson = /** @type {unknown} */ (await configResponse.json())
-    config = /** @type {{ iceServers: RTCIceServer[] }} */ (configJson)
+    config =
+      /** @type {{ iceServers: RTCIceServer[], relayAfterJoin?: boolean }} */ (
+        configJson
+      )
     JOIN_RETRY_DELAY_MS = configTiming(configJson, 'joinRetryMs', 2_000)
     REQUEST_TIMEOUT_MS = configTiming(configJson, 'requestTimeoutMs', 5_000)
     TRANSPORT_RETRY_DELAY_MS = configTiming(
@@ -116,17 +128,19 @@ let refreshPromise
 
 /**
  * Settles once the connection settings are fresh enough for a new call: one
- * shared refetch once they are CONFIG_REFRESH_MS old, nothing while they
- * are younger. A failed refetch keeps the current settings, so a call
- * placed while the server cannot be reached still starts with the last
- * good answer.
+ * shared refetch once they are CONFIG_REFRESH_MS old, or once the page has
+ * joined while its settings still wait for relays, and nothing otherwise. A
+ * failed refetch keeps the current settings, so a call placed while the
+ * server cannot be reached still starts with the last good answer.
+ * @param {string | undefined} socketId the room connection's id, if open
  * @returns {Promise<void>}
  */
-export function refreshConfig() {
-  if (performance.now() - configLoadedAt < CONFIG_REFRESH_MS) {
+export function refreshConfig(socketId) {
+  const relayWaiting = config.relayAfterJoin === true && socketId !== undefined
+  if (!relayWaiting && performance.now() - configLoadedAt < CONFIG_REFRESH_MS) {
     return Promise.resolve()
   }
-  refreshPromise ??= loadConfig()
+  refreshPromise ??= loadConfig(socketId)
     .catch((/** @type {unknown} */ error) => {
       console.error('Connection settings could not be refreshed', error)
     })

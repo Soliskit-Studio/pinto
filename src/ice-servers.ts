@@ -4,7 +4,11 @@ export interface IceServer {
   credential?: string
 }
 
-const PUBLIC_STUN: IceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }]
+// The fallback servers, with no credential in them, so any page may have
+// them before it joins a room
+export const PUBLIC_STUN: IceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' }
+]
 const TWILIO_ACCOUNT_SID = process.env.TWILIO_ACCOUNT_SID
 const TWILIO_AUTH_TOKEN = process.env.TWILIO_AUTH_TOKEN
 

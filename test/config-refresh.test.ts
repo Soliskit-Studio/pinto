@@ -32,6 +32,10 @@ interface Served {
   /** Answers from this sequence number on wait until release is called */
   holdFrom: number
   release: (() => void)[]
+  /** The first answer says relays follow once the page has joined */
+  relayFirst: boolean
+  /** The room connection each request named, in request order */
+  sockets: (string | undefined)[]
 }
 
 const newServed = (): Served => ({
@@ -41,7 +45,9 @@ const newServed = (): Served => ({
   pendingMs: 0,
   delayFirstMs: 0,
   holdFrom: 0,
-  release: []
+  release: [],
+  relayFirst: false,
+  sockets: []
 })
 
 let server: Server | undefined
@@ -84,6 +90,7 @@ async function openRoomPage(state: Served, room: string): Promise<Page> {
   await page.clock.install()
   await context.route('**/config', async (route) => {
     state.count += 1
+    state.sockets.push(route.request().headers()['x-pinto-socket'])
     if (state.count === 1 && state.delayFirstMs > 0) {
       await page.clock.runFor(state.delayFirstMs)
     }
@@ -104,6 +111,9 @@ async function openRoomPage(state: Served, room: string): Promise<Page> {
         iceServers: state.badIce
           ? [{ urls: 42 }]
           : [{ urls: `stun:config-${String(state.count)}.invalid:3478` }],
+        ...(state.relayFirst && state.count === 1
+          ? { relayAfterJoin: true }
+          : {}),
         timings:
           state.pendingMs > 0
             ? {
@@ -146,6 +156,14 @@ async function leaveRoom(page: Page, room: string): Promise<void> {
   await page.click('#call')
   await waitForOutput(`user: ${await pageId(page)} - left: ${room}`, from)
 }
+
+/** The id of the page's room connection */
+const socketId = (page: Page): Promise<string> =>
+  page.evaluate(async () => {
+    const address = '/room-pairing.js'
+    const loaded = (await import(address)) as { socket: { id: string } }
+    return loaded.socket.id
+  })
 
 /** The STUN addresses behind every connection the page created, oldest first */
 const callServers = (page: Page): Promise<string[][][]> =>
@@ -229,6 +247,33 @@ void test('calls placed together share one refetch', async () => {
   await sleep(300)
   for (const release of state.release.splice(0)) release()
   // Both calls are built from the single shared answer
+  await eventually(
+    () => callServers(one),
+    [[['stun:config-2.invalid:3478']], [['stun:config-2.invalid:3478']]],
+    15_000
+  )
+  assert.equal(state.count, 2)
+})
+
+void test('a page that joined before it had relays fetches them before its first call', async () => {
+  const state = { ...newServed(), relayFirst: true }
+  const room = 'relay-after-join'
+  const one = await openRoomPage(state, room)
+  await joinRoom(one, room)
+  // Well inside the freshness window, the first call still refetches the
+  // settings, naming the page's room connection, because the first answer
+  // said relays follow once the page has joined
+  await joinRaw(room)
+  await eventually(
+    () => callServers(one),
+    [[['stun:config-2.invalid:3478']]],
+    15_000
+  )
+  assert.equal(state.count, 2)
+  assert.deepEqual(state.sockets, [undefined, await socketId(one)])
+  // The second answer carried no such note, so the next call inside the
+  // window uses it without another request
+  await joinRaw(room)
   await eventually(
     () => callServers(one),
     [[['stun:config-2.invalid:3478']], [['stun:config-2.invalid:3478']]],
