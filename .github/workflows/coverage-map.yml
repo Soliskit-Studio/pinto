@@ -9,6 +9,11 @@ permissions:
 # Regenerates .github/mutation-coverage-map.json for the shard test guard:
 # run this on the branch whose inputs changed, download the artifact and
 # commit it, then run node .github/scripts/select-shard-tests.mjs write.
+# Runs wait for the one in progress instead of overlapping it.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 jobs:
   generate:
     runs-on: ubuntu-latest

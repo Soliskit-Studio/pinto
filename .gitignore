@@ -1,10 +1,18 @@
+# Shared by every Soliskit Studio repo
+.DS_Store
+__pycache__/
+*.pyc
+.ruff_cache/
+.env
+.env.*
+!.env.example
+
 # Node.js Tools for Visual Studio
 .ntvs_analysis.dat
 node_modules/
 
 # Misc
 *.pem
-.DS_Store
 *.notes
 
 # Debug
@@ -18,10 +26,3 @@ results
 *.coveragexml
 # Local measurement output (raw reports stay private)
 .measurement/
-__pycache__/
-*.pyc
-
-# Local environment files
-.env
-.env.*
-!.env.example

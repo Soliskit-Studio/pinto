@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    - cron: '20 7 * * 6'
+    - cron: '45 9 * * 6' # Saturdays 9:45 AM Los Angeles time
       timezone: 'America/Los_Angeles'
   workflow_dispatch:
 
@@ -35,6 +35,8 @@ jobs:
           if git grep -Il "$(printf '\r')"; then
             echo 'CRLF line endings found in the files above'; exit 1
           fi
+      - name: Lint workflows and shell scripts
+        run: .github/scripts/lint-workflows.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: package.json
@@ -54,7 +56,9 @@ jobs:
       - name: Check Playwright package version
         run: node -e "process.exit(require('playwright/package.json').version===require('./package-lock.json').packages['node_modules/playwright'].version?0:1)"
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
-      - run: pip install ruff==0.17.4
+        with:
+          python-version: "3.12"
+      - run: pip install ruff==0.17.8
       - run: ruff check .
       - run: ruff format --check .
       - run: npm run typecheck
@@ -331,7 +335,8 @@ jobs:
           for target in $(jq -r '[.include[] | select(.mutate | contains(":")) | .target] | unique | .[]' .github/mutation-ranges.json); do
             file=$(jq -r --arg t "$target" '[.include[] | select(.target == $t)][0].mutate | split(":")[0]' .github/mutation-ranges.json)
             ranges=$(jq -r --arg t "$target" '[.include[] | select(.target == $t) | {region: (.shard | sub("-[a-z]$";"")), r: (.mutate | split(":")[1] | split("-") | map(tonumber))}] | group_by(.region) | map([(map(.r[0]) | min), (map(.r[1]) | max)]) | unique | sort_by(.[0]) | map("\(.[0])-\(.[1])") | join(" ")' .github/mutation-ranges.json)
-            node .github/scripts/check-mutation-ranges.mjs "$file" $ranges
+            read -r -a range_args <<< "$ranges"
+            node .github/scripts/check-mutation-ranges.mjs "$file" "${range_args[@]}"
           done
       - name: Install the pinned instrumenter (scratch prefix, not a dependency)
         run: npm install --prefix "$RUNNER_TEMP/mutation-tools" --no-save --no-audit --no-fund "@stryker-mutator/instrumenter@${STRYKER_VERSION}"

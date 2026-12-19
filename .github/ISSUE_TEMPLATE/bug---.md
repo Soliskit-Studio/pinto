@@ -26,6 +26,6 @@ Paste the code here.
 ```
 commit:  the Git commit of Pinto
 host:    Render, localhost, or another host
-Node.js: 26.13.0
+Node.js: version
 browser: name and version
 ```
