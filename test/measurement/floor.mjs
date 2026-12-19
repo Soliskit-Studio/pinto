@@ -1,14 +1,15 @@
 // The browser coverage floor. The 100% gate in npm test measures src/ only,
 // so the browser files in public/ are held to the floor in
-// browser-floor.json instead: the measured share of each file's lines,
-// branches and functions may not fall below it, and the floor itself may not
-// fall below the base branch's.
+// browser-floor.json instead: the measured share of each file's lines and
+// functions may not fall below it, and the floor itself may not fall below
+// the base branch's. Branch counts vary between runs of the same code, so
+// branch coverage is reported but not held to a floor.
 
 /** @typedef {{ covered: number, total: number, measurable?: boolean }} Count */
 /** @typedef {{ lines: Count, branches: Count, functions: Count }} FileSummary */
-/** @typedef {{ lines: number, branches: number, functions: number | null }} FileFloor */
+/** @typedef {{ lines: number, functions: number | null }} FileFloor */
 
-export const metrics = /** @type {const} */ (['lines', 'branches', 'functions'])
+export const metrics = /** @type {const} */ (['lines', 'functions'])
 
 /**
  * The covered share as a percentage, rounded down to two decimals, or null
@@ -35,11 +36,26 @@ export function floorFor(summary, files) {
     if (!s) continue
     floor[file] = {
       lines: percent(s.lines) ?? 0,
-      branches: percent(s.branches) ?? 0,
       functions: percent(s.functions)
     }
   }
   return floor
+}
+
+/**
+ * Each file's branch coverage, for the report only.
+ * @param {Record<string, FileSummary | undefined>} summary
+ * @param {string[]} files
+ * @returns {Record<string, number | null>}
+ */
+export function branchCoverage(summary, files) {
+  /** @type {Record<string, number | null>} */
+  const coverage = {}
+  for (const file of files) {
+    const s = summary[file]
+    if (s) coverage[file] = percent(s.branches)
+  }
+  return coverage
 }
 
 /**

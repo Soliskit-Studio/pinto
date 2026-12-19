@@ -126,7 +126,7 @@ npx playwright install chromium
 
 To use a Chromium you already have, set `CHROMIUM_PATH` to its executable.
 
-GitHub Actions runs type checks, lint and the regular suite on pushes to `main` and on pull requests. `npm test` requires 100% coverage of `src/`. A separate job measures the browser files in `public/` over the regular suite and fails if any falls below its floor in `test/measurement/browser-floor.json`, or if a pull request lowers that floor. `.github/workflows/test.yml` also runs a WebKit trial of the home and element tests on pushes to `main`, the weekly schedule and manual runs, and is skipped on pull requests; it does not test camera or microphone calls. The slow workflow runs the three capture and call-access checks on every push to `main`, every pull request, a weekly schedule and manual runs, and always reports a result job.
+GitHub Actions runs type checks, lint and the regular suite on pushes to `main` and on pull requests. `npm test` requires 100% coverage of `src/`. A separate job measures the browser files in `public/` over the regular suite and fails if any falls below its line or function floor in `test/measurement/browser-floor.json`, or if a pull request lowers that floor. It reports branch coverage without a floor. `.github/workflows/test.yml` also runs a WebKit trial of the home and element tests on pushes to `main`, the weekly schedule and manual runs, and is skipped on pull requests; it does not test camera or microphone calls. The slow workflow runs the three capture and call-access checks on every push to `main`, every pull request, a weekly schedule and manual runs, and always reports a result job.
 
 ## Scripts
 

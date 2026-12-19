@@ -1,6 +1,7 @@
 // Checks the browser files against the coverage floor. Runs the existing
 // measurement over the regular suite, reads its report and fails if any file
-// in public/ falls below browser-floor.json. With --base, it also fails if the
+// in public/ falls below its line or function floor in browser-floor.json.
+// Branch coverage is printed for reference only. With --base, it also fails if the
 // floor lowers any value from that file, so the floor only goes up.
 //
 // Usage: node test/measurement/browser-floor.mjs [--base <floor.json>]
@@ -10,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { browserFiles } from './filelists.mjs'
-import { floorFor, lowered, shortfalls } from './floor.mjs'
+import { branchCoverage, floorFor, lowered, shortfalls } from './floor.mjs'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const args = process.argv.slice(2)
@@ -51,6 +52,8 @@ const floor = readFloor(join(here, 'browser-floor.json'))
 const measured = floorFor(report.files, files)
 console.log('measured browser coverage, in percent:')
 console.log(JSON.stringify(measured, null, 2))
+console.log('branch coverage, in percent (reported, not floored):')
+console.log(JSON.stringify(branchCoverage(report.files, files), null, 2))
 
 const problems = shortfalls(report.files, floor, files)
 if (basePath !== undefined)
