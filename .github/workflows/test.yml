@@ -41,6 +41,7 @@ jobs:
         with:
           node-version-file: package.json
           cache: npm
+      - run: npm install --global npm@12.2.3
       - run: npm ci
       - run: sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
       - run: |
@@ -116,6 +117,7 @@ jobs:
         with:
           node-version-file: package.json
           cache: npm
+      - run: npm install --global npm@12.2.3
       - run: npm ci
       - run: sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
       - run: |
@@ -327,6 +329,7 @@ jobs:
         with:
           node-version-file: package.json
           cache: npm
+      - run: npm install --global npm@12.2.3
       - run: npm ci
       - name: Check every ranged target's slices
         shell: bash
@@ -381,6 +384,7 @@ jobs:
         with:
           node-version-file: package.json
           cache: npm
+      - run: npm install --global npm@12.2.3
       - name: Classify the port 443 listener at job start
         if: contains(matrix.tests, 'default-ports')
         continue-on-error: true
