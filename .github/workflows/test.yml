@@ -84,11 +84,71 @@ jobs:
           echo "tests=$(count tests)" >> "$GITHUB_OUTPUT"
           echo "skipped=$(count skipped)" >> "$GITHUB_OUTPUT"
 
+  # The 100% gate in npm test measures src/ only. This job measures the
+  # browser files in public/ over the regular suite and holds each one to
+  # test/measurement/browser-floor.json. On a pull request it also refuses a
+  # floor lower than the base branch's, so the floor only goes up.
+  browser-coverage:
+    name: Browser coverage floor
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          cache: npm
+      - run: npm ci
+      - run: sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
+      - run: |
+          for attempt in 1 2 3; do
+            if npx playwright install --with-deps chromium; then
+              exit 0
+            fi
+            echo "install attempt $attempt failed; refreshing apt and retrying"
+            sudo apt-get update
+            sleep 15
+          done
+          exit 1
+      - name: Check Playwright package version
+        run: node -e "process.exit(require('playwright/package.json').version===require('./package-lock.json').packages['node_modules/playwright'].version?0:1)"
+      - name: Check the private network namespace for the default-port tests
+        run: /usr/bin/sudo -n -- /usr/bin/unshare --net -- /usr/bin/true
+      - name: Read the base branch's floor
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+          if git cat-file -e "origin/$BASE_REF:test/measurement/browser-floor.json"; then
+            git show "origin/$BASE_REF:test/measurement/browser-floor.json" > "$RUNNER_TEMP/base-floor.json"
+          else
+            echo "The base branch has no floor yet."
+            echo '{}' > "$RUNNER_TEMP/base-floor.json"
+          fi
+          echo "BASE_FLOOR=$RUNNER_TEMP/base-floor.json" >> "$GITHUB_ENV"
+      - name: Measure the browser files against the floor
+        shell: bash
+        env:
+          PINTO_PORT_ISOLATION: required
+        run: |
+          set -euo pipefail
+          if [ -n "${BASE_FLOOR:-}" ]; then
+            node test/measurement/browser-floor.mjs --base "$BASE_FLOOR"
+          else
+            node test/measurement/browser-floor.mjs
+          fi
+
   # Final gate. Fails unless the test job succeeded, ran at least one test
-  # and skipped none. Skipped is not a pass.
+  # and skipped none, and the browser files met their coverage floor.
+  # Skipped is not a pass.
   suites-ran:
     name: Suites ran
-    needs: test
+    needs: [test, browser-coverage]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -97,9 +157,12 @@ jobs:
           TEST_RESULT: ${{ needs.test.result }}
           TEST_TESTS: ${{ needs.test.outputs.tests }}
           TEST_SKIPPED: ${{ needs.test.outputs.skipped }}
+          BROWSER_COVERAGE_RESULT: ${{ needs.browser-coverage.result }}
         run: |
           echo "test: result=$TEST_RESULT tests=${TEST_TESTS:-none} skipped=${TEST_SKIPPED:-none}"
+          echo "browser coverage: result=$BROWSER_COVERAGE_RESULT"
           [ "$TEST_RESULT" = success ] || exit 1
+          [ "$BROWSER_COVERAGE_RESULT" = success ] || exit 1
           [ "${TEST_TESTS:-0}" -ge 1 ] || exit 1
           [ "${TEST_SKIPPED:-0}" -eq 0 ] || exit 1
 
