@@ -421,56 +421,69 @@ for (const reason of [
   'transport error'
 ]) {
   void test(`room loss after call close with ${String(reason)} keeps the warning policy`, async () => {
-    const a = await openRoom('closed-call-loss', [
-      heldJoinAnswer,
-      recordRoomCalls
-    ])
-    const b = await openRoom('closed-call-loss')
-    const c = await openRoom('closed-call-loss')
-    await join(a)
-    await a.page.evaluate(() => {
-      window.releaseJoinAnswer()
-    })
-    await join(b)
-    await join(c)
-    await eventually(status(a.page), '3rd in the room')
-    await a.page.evaluate((id) => {
-      window.outgoingConns.find((call) => call.peer === id)?.close()
-    }, b.peerId)
-    await eventually(status(a.page), '2nd in the room')
-    await a.page.evaluate(
-      ({ peerId, reason }) => {
-        for (const listener of window.roomSocket.listeners('user-disconnected'))
-          listener(peerId, reason)
-      },
-      { peerId: b.peerId, reason }
-    )
-    const failure =
-      reason === 'ping timeout' ||
-      reason === 'transport close' ||
-      reason === 'transport error'
-    await eventually(
-      async () => (await controls(a.page)).error,
-      failure
-        ? "Call connection: A call ended because the other person's room connection was lost. No automatic redial is attempted."
-        : null
-    )
-    await eventually(
-      () =>
-        a.page.evaluate(
-          (id) => window.outgoingConns.find((call) => call.peer === id)?.open,
-          c.peerId
-        ),
-      true
-    )
-    // A duplicate announcement cannot create another warning after consumption.
-    if (!failure) {
+    await withCallFailureDiagnostics(async (rooms) => {
+      const a = await openRoom('closed-call-loss', [
+        heldJoinAnswer,
+        recordRoomCalls
+      ])
+      rooms.push(a)
+      const b = await openRoom('closed-call-loss')
+      rooms.push(b)
+      const c = await openRoom('closed-call-loss')
+      rooms.push(c)
+      await join(a)
+      // The server log can arrive before the browser receives its held reply.
+      await a.page.waitForFunction(() => window.heldJoinAnswers.length === 1)
+      await a.page.evaluate(() => {
+        window.releaseJoinAnswer()
+      })
+      await join(b)
+      await join(c)
+      await eventually(status(a.page), '3rd in the room')
       await a.page.evaluate((id) => {
-        for (const listener of window.roomSocket.listeners('user-disconnected'))
-          listener(id, 'ping timeout')
+        const call = window.outgoingConns.find((each) => each.peer === id)
+        if (!call) throw Error('missing outgoing call to close')
+        call.close()
       }, b.peerId)
-      assert.equal((await controls(a.page)).error, null)
-    }
+      await eventually(status(a.page), '2nd in the room')
+      await a.page.evaluate(
+        ({ peerId, reason }) => {
+          for (const listener of window.roomSocket.listeners(
+            'user-disconnected'
+          ))
+            listener(peerId, reason)
+        },
+        { peerId: b.peerId, reason }
+      )
+      const failure =
+        reason === 'ping timeout' ||
+        reason === 'transport close' ||
+        reason === 'transport error'
+      await eventually(
+        async () => (await controls(a.page)).error,
+        failure
+          ? "Call connection: A call ended because the other person's room connection was lost. No automatic redial is attempted."
+          : null
+      )
+      await eventually(
+        () =>
+          a.page.evaluate(
+            (id) => window.outgoingConns.find((call) => call.peer === id)?.open,
+            c.peerId
+          ),
+        true
+      )
+      // A duplicate announcement cannot create another warning after consumption.
+      if (!failure) {
+        await a.page.evaluate((id) => {
+          for (const listener of window.roomSocket.listeners(
+            'user-disconnected'
+          ))
+            listener(id, 'ping timeout')
+        }, b.peerId)
+        assert.equal((await controls(a.page)).error, null)
+      }
+    })
   })
 }
 
