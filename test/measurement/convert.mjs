@@ -291,3 +291,20 @@ export function summarize(files) {
   }
   return perFile
 }
+
+// files: [{ path, coverage }] -> per-file line numbers no test reached
+/**
+ * @param {{ path: string, coverage: import('./runtime-coverage.mjs').RuntimeCoverageData }[]} files
+ */
+export function missedLines(files) {
+  /** @type {{ [path: string]: number[] | undefined }} */
+  const perFile = {}
+  for (const f of files) {
+    const lineCounts = createFileCoverage(f.coverage).getLineCoverage()
+    perFile[f.path] = Object.entries(lineCounts)
+      .filter(([, count]) => !isPositive(count))
+      .map(([line]) => Number(line))
+      .sort((a, b) => a - b)
+  }
+  return perFile
+}

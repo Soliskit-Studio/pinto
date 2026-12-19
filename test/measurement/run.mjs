@@ -18,7 +18,7 @@ import {
   readFile
 } from './filelists.mjs'
 import { mergeV8Entries, uncovered } from './v8merge.mjs'
-import { toFileCoverage, summarize } from './convert.mjs'
+import { missedLines, toFileCoverage, summarize } from './convert.mjs'
 import {
   MeasurementFailure,
   checkNavigationCoverage,
@@ -253,6 +253,10 @@ const report = {
   files: summary
 }
 writeFileSync(join(outDir, 'report.json'), JSON.stringify(report, null, 2))
+writeFileSync(
+  join(outDir, 'missed-lines.json'),
+  JSON.stringify(missedLines(files), null, 2)
+)
 
 for (const rel of [
   ...report.fileListScope.server,

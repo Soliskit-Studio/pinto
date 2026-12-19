@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import {
   branchCoverage,
   floorFor,
+  lineRanges,
   lowered,
   percent,
   shortfalls
@@ -65,6 +66,12 @@ void test('branch coverage is reported for each measured file', () => {
     'public/a.js': 50,
     'public/b.js': null
   })
+})
+
+void test('missed lines print as ranges', () => {
+  assert.equal(lineRanges([]), '')
+  assert.equal(lineRanges([7]), '7')
+  assert.equal(lineRanges([3, 4, 5, 9, 11, 12]), '3-5, 9, 11-12')
 })
 
 void test('the floor may rise or stay but not fall from the base', () => {

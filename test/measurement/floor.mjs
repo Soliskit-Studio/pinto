@@ -59,6 +59,30 @@ export function branchCoverage(summary, files) {
 }
 
 /**
+ * Line numbers written as ranges, such as "3-5, 9".
+ * @param {number[]} lines sorted ascending
+ * @returns {string}
+ */
+export function lineRanges(lines) {
+  /** @type {string[]} */
+  const parts = []
+  let i = 0
+  while (i < lines.length) {
+    const start = lines[i]
+    let end = start
+    while (i + 1 < lines.length && lines[i + 1] === end + 1) {
+      i += 1
+      end = lines[i]
+    }
+    parts.push(
+      start === end ? String(start) : `${String(start)}-${String(end)}`
+    )
+    i += 1
+  }
+  return parts.join(', ')
+}
+
+/**
  * Every way the measurement falls short of the floor. Each browser file
  * needs a floor, and each floored file needs a measurement.
  * @param {Record<string, FileSummary | undefined>} summary

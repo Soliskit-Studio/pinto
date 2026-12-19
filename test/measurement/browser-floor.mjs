@@ -1,8 +1,9 @@
 // Checks the browser files against the coverage floor. Runs the existing
 // measurement over the regular suite, reads its report and fails if any file
 // in public/ falls below its line or function floor in browser-floor.json.
-// Branch coverage is printed for reference only. With --base, it also fails if the
-// floor lowers any value from that file, so the floor only goes up.
+// Branch coverage and the lines no test reached are printed for reference.
+// With --base, it also fails if the floor lowers any value from that file, so
+// the floor only goes up.
 //
 // Usage: node test/measurement/browser-floor.mjs [--base <floor.json>]
 import { spawnSync } from 'node:child_process'
@@ -11,7 +12,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { browserFiles } from './filelists.mjs'
-import { branchCoverage, floorFor, lowered, shortfalls } from './floor.mjs'
+import {
+  branchCoverage,
+  floorFor,
+  lineRanges,
+  lowered,
+  shortfalls
+} from './floor.mjs'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const args = process.argv.slice(2)
@@ -54,6 +61,18 @@ console.log('measured browser coverage, in percent:')
 console.log(JSON.stringify(measured, null, 2))
 console.log('branch coverage, in percent (reported, not floored):')
 console.log(JSON.stringify(branchCoverage(report.files, files), null, 2))
+/** @type {unknown} */
+const parsedMissed = JSON.parse(
+  readFileSync(join(outDir, 'missed-lines.json'), 'utf8')
+)
+const missed = /** @type {Record<string, number[] | undefined>} */ (
+  parsedMissed
+)
+console.log('lines no test reached:')
+for (const file of files) {
+  const lines = missed[file] ?? []
+  if (lines.length > 0) console.log(`${file}: ${lineRanges(lines)}`)
+}
 
 const problems = shortfalls(report.files, floor, files)
 if (basePath !== undefined)
