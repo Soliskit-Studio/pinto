@@ -100,6 +100,7 @@ jobs:
         with:
           node-version-file: package.json
           cache: npm
+      - run: npm install --global npm@12.2.3
       - run: npm ci
       - run: sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
       - run: |
