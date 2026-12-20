@@ -115,6 +115,11 @@ input::placeholder {
   padding-bottom: 1.5rem;
 }
 
+.host-sign-in {
+  color: var(--text);
+  text-align: center;
+}
+
 /* Room */
 
 /* The room page fills the viewport: the attendee videos scroll in the space

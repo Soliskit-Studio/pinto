@@ -46,6 +46,7 @@ Before joining, the camera and microphone buttons choose how you join; they do n
 | `src/index.ts`              | The server: static files, `/config`, and Socket.IO         |
 | `src/ice-servers.ts`        | Fetches STUN and TURN servers from Twilio, with a fallback |
 | `src/escape-log-id.ts`      | Makes a caller-supplied id safe to write to the log        |
+| `src/host-sign-in.ts`       | Host sign-in through Salutant, and who may start a room    |
 | `public/`                   | The web client, served as is                               |
 | `public/home.js`            | Home page: clock and room name form                        |
 | `public/page-error.js`      | Shows page-level failures, even when `room.js` never runs  |
@@ -67,10 +68,14 @@ Before joining, the camera and microphone buttons choose how you join; they do n
 | `PORT`               | `443`   | Port the HTTP server listens on                                  |
 | `TWILIO_ACCOUNT_SID` |         | With `TWILIO_AUTH_TOKEN`, enables Twilio's STUN and TURN servers |
 | `TWILIO_AUTH_TOKEN`  |         | Twilio auth token                                                |
+| `SALUTANT_ORIGIN`    |         | With `PINTO_ORIGIN`, turns on host sign-in through Salutant      |
+| `PINTO_ORIGIN`       |         | This server's own origin, as registered with Salutant            |
 
 With neither Twilio setting, or if the request to Twilio fails or does not answer within 5 seconds, the server returns Google's public STUN server. With exactly one of the two set, the server prints an error and exits instead of starting. A direct connection may work without a relay. Networks that block it need a TURN relay.
 
 Twilio charges for every minute a relay carries, so the server gives relay credentials only to a page whose room connection holds an id in a room, and to each address at most 20 times a minute. Every `/config` answer is marked `no-store`, and the credentials last one hour.
+
+With `SALUTANT_ORIGIN` and `PINTO_ORIGIN` set, only a signed-in host can be the first one into an empty room, and guests join a room that has started without an account. Salutant's allowlist decides who can sign in, and the server must be registered with Salutant under `PINTO_ORIGIN`, with the callback `<PINTO_ORIGIN>/auth/callback`. Host sessions last 24 hours and live in memory, so a restart signs hosts out. With neither setting, anyone can start a room. With only one of them, or a value that is not an exact origin, the server prints an error and exits instead of starting.
 
 ## Endpoints
 
@@ -79,6 +84,8 @@ Twilio charges for every minute a relay carries, so the server gives relay crede
 | `/`                           | Home page                                                                        |
 | `/room/<name>`                | Room page                                                                        |
 | `/config`                     | `{ iceServers }` for the client, with relays only for a joined connection        |
+| `/sign-in`                    | Starts host sign-in through Salutant                                             |
+| `/auth/callback`              | Completes host sign-in and sets the host session cookie                          |
 | `/socket.io`                  | Socket.IO, with `join-room`, `signal`, `user-connected`, and `user-disconnected` |
 | `/socket.io/socket.io.min.js` | Socket.IO browser client, served by Socket.IO                                    |
 
@@ -110,6 +117,8 @@ Node's built-in test runner runs every `test/*.test.ts` file. Like the server, t
 | `test/port-validation.test.ts`  | `PORT` values the server accepts and refuses                                                                         |
 | `test/default-ports.test.ts`    | The default-port fallback: server and browser on ports 80 and 443                                                    |
 | `test/escape-log-id.test.ts`    | `escapeLogId()`: line breaks and control characters in logged ids                                                    |
+| `test/host-sign-in.test.ts`     | Host sign-in settings, redemption, sessions and epochs, against a stand-in Salutant                                  |
+| `test/server-sign-in.test.ts`   | Host sign-in at the server: refused settings, the sign-in pages and who may start a room                             |
 | `test/contrast.test.ts`         | Text contrast of the pages' controls                                                                                 |
 | `test/pinch-zoom.test.ts`       | Pages allow pinch zoom                                                                                               |
 | `test/video-width.test.ts`      | Remote video and room name fit the page width                                                                        |
@@ -157,6 +166,8 @@ The official address is [meet.soliskit.com](https://meet.soliskit.com), served b
 The Render service automatically deployed the October 26 capture-fix merge. That observation is not a guarantee for every future push. Render's October 21 documentation check in the [Evidence Record](docs/evidence-record.md) describes free-service sleep and wake-up behavior; neither wake-up time nor the effect on a live call was measured there.
 
 To add TURN relays, set `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN` under the service's **Environment** tab. Twilio charges for TURN usage.
+
+To turn on host sign-in, register the service with Salutant first, then set `SALUTANT_ORIGIN` and `PINTO_ORIGIN` under the same tab.
 
 ### Other hosts
 

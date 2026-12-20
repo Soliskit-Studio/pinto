@@ -9,6 +9,7 @@ import {
   PUBLIC_STUN
 } from './ice-servers.ts'
 import { escapeLogId } from './escape-log-id.ts'
+import { createHostSignIn, readHostSignInSettings } from './host-sign-in.ts'
 
 function resolvePort(): number {
   const configured = process.env.PORT
@@ -29,6 +30,13 @@ function resolvePort(): number {
 
 const PORT = resolvePort()
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url))
+
+const hostSignInSettings = readHostSignInSettings(process.env)
+if (typeof hostSignInSettings === 'string') {
+  console.error(`Pinto cannot start: ${hostSignInSettings}`)
+  process.exit(1)
+}
+const hostSignIn = createHostSignIn(hostSignInSettings)
 
 // Browsers that do not resolve 'self' to WebSocket schemes also get a socket
 // address derived only from authorized configuration: Render's own hostname
@@ -120,6 +128,12 @@ app.use(
     }
   })
 )
+app.get('/sign-in', (req, res) => {
+  hostSignIn.start(req, res)
+})
+app.get('/auth/callback', async (req, res) => {
+  await hostSignIn.callback(req, res)
+})
 app.get('/room/:roomId', (_req, res) => {
   res.set(PAGE_HEADERS)
   res.sendFile('room.html', { root: publicDir })
@@ -236,6 +250,11 @@ const JOIN_LIMIT_REASON =
 const MEMBERS_PER_ROOM_MAX = 20
 const ROOM_FULL_REASON = 'This room is full. Try again when someone has left.'
 
+// With host sign-in set up, only a signed-in host can be the first one into
+// an empty room. Guests join a room that has started without an account.
+const HOST_NEEDED_REASON =
+  'This room starts when its host joins. Try again once the host is in.'
+
 // Call setup messages the server passes between two members of one room.
 // It checks who is sending and where it goes, and keeps only the fields it
 // knows; the browsers check what the description or candidate says.
@@ -342,6 +361,13 @@ io.on('connection', (socket: Socket) => {
       // room-name refusal, and no room entry is created for it
       console.error(`${socket.id} - join-room refused: too many ids`)
       answer?.(JOIN_LIMIT_REASON)
+      return
+    }
+    if (!members && !hostSignIn.mayStartRoom(socket.handshake.headers.cookie)) {
+      // Nobody signed in as a host is here to start the room; no room entry
+      // is created for the refusal
+      console.error(`${socket.id} - join-room refused: no host signed in`)
+      answer?.(HOST_NEEDED_REASON)
       return
     }
     if (!members) {
