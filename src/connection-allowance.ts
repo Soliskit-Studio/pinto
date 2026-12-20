@@ -11,6 +11,12 @@ export function joinAllowance(limit: number, windowMs: number) {
   }
 }
 
+// Leave room to send a maximum-size description and candidate to each
+// other member when a full room establishes its calls.
+export function fullRoomSignalBurst(membersPerRoom: number, maxChars: number) {
+  return (membersPerRoom - 1) * 2 * maxChars
+}
+
 // Each connection starts with room for a burst, then earns its allowance
 // back over time without being able to bank more than one burst.
 export function signalAllowance(burst: number, refillMs: number) {

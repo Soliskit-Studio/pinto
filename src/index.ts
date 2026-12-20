@@ -9,6 +9,7 @@ import {
   PUBLIC_STUN
 } from './ice-servers.ts'
 import {
+  fullRoomSignalBurst,
   joinAllowance,
   limitSignal,
   listenForSignals,
@@ -271,10 +272,10 @@ const HOST_NEEDED_REASON =
 const SIGNAL_MAX_CHARS = 64 * 1024
 const JOIN_WINDOW_MS = 10_000
 const JOINS_PER_WINDOW = 5
-// Leave a full room enough room to send a description and a candidate to
-// each other member at the maximum message size. Ordinary candidates are
-// much smaller. Each event still spends a minimum, even if malformed.
-const SIGNAL_BURST_CHARS = (MEMBERS_PER_ROOM_MAX - 1) * 2 * SIGNAL_MAX_CHARS
+const SIGNAL_BURST_CHARS = fullRoomSignalBurst(
+  MEMBERS_PER_ROOM_MAX,
+  SIGNAL_MAX_CHARS
+)
 const SIGNAL_EVENT_MIN_CHARS = 1024
 const CONNECTION_ID_RULE = /^[A-Za-z0-9_-]{1,64}$/
 const CONNECTION_ID_REASON =

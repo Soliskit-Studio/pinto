@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  fullRoomSignalBurst,
   joinAllowance,
   limitSignal,
   signalAllowance
@@ -15,6 +16,16 @@ void test('the oldest join opens a place only after its full window', () => {
   assert.equal(join(11), false)
   assert.equal(join(12), true)
   assert.equal(join(40), true)
+})
+
+void test('a full-room budget covers a description and candidate for each other member', () => {
+  const two = fullRoomSignalBurst(2, 12)
+  const four = fullRoomSignalBurst(4, 12)
+  assert.equal(two, 24)
+  assert.equal(four, 72)
+  const take = signalAllowance(four, 10)
+  for (let i = 0; i < 6; i++) assert.equal(take(0, 12), true)
+  assert.equal(take(0, 1), false)
 })
 
 void test('signal allowance recovers a proportional share but not more than a burst', () => {
