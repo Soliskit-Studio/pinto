@@ -11,7 +11,10 @@ import { eventually, freePort, startServer, type Server } from './helpers.ts'
 void describe('with the default settings', () => {
   let server: Server
   before(async () => {
-    server = await startServer({ PINTO_TEST_TIMINGS: '' })
+    server = await startServer(
+      { PINTO_TEST_TIMINGS: '' },
+      { manualClock: true }
+    )
   })
   after(async () => {
     await server.stop()
@@ -384,7 +387,19 @@ void describe('with the default settings', () => {
         ['', 'peer-x'],
         [{ room: 'five' }, 'peer-x']
       ]
-      for (const args of invalid) late.socket.emit('join-room', ...args)
+      for (const [i, args] of invalid.entries()) {
+        if (i === 4) await server.advanceClock(10_000)
+        const from = server.output().length
+        late.socket.emit('join-room', ...args)
+        const reason =
+          i === 4
+            ? 'join-room refused: name outside the rule'
+            : 'join-room needs a roomId and userId'
+        await server.waitForOutput(
+          `${String(late.socket.id)} - ${reason}`,
+          from
+        )
+      }
       const lateJoined = next(a.socket, 'user-connected')
       await join(late.socket, 'five', 'peer-late')
       assert.equal(await lateJoined, 'peer-late')
@@ -473,7 +488,8 @@ void describe('with the default settings', () => {
         ['   ', 'peer-spaces'], // trims to empty
         ['', 'peer-empty'] // empty: refused with the reason like any other
       ]
-      for (const [name, id] of refused) {
+      for (const [i, [name, id]] of refused.entries()) {
+        if (i > 0 && i % 5 === 0) await server.advanceClock(10_000)
         const answer = (await c.socket.emitWithAck(
           'join-room',
           name,
@@ -491,9 +507,35 @@ void describe('with the default settings', () => {
       assert.deepEqual(a.events.disconnected, [])
     })
 
+    void test('repeat joins count toward the join allowance, then recover', async () => {
+      const { socket } = await connect()
+      for (let i = 0; i < 5; i++) {
+        const roster: unknown = await socket.emitWithAck(
+          'join-room',
+          'join-allowance',
+          'peer-a'
+        )
+        assert.deepEqual(roster, [])
+      }
+      const held: unknown = await socket.emitWithAck(
+        'join-room',
+        'join-allowance',
+        'peer-a'
+      )
+      assert.equal(held, 'Slow down.')
+      await server.advanceClock(10_000)
+      const recovered: unknown = await socket.emitWithAck(
+        'join-room',
+        'join-allowance',
+        'peer-a'
+      )
+      assert.deepEqual(recovered, [])
+    })
+
     void test('join-room refuses a new id past the per-connection cap, with a shown reason', async () => {
       const c = await connect()
       for (let i = 0; i < 16; i++) {
+        if (i > 0 && i % 5 === 0) await server.advanceClock(10_000)
         const roster = (await c.socket.emitWithAck(
           'join-room',
           `cap-room-${String(i % 4)}`,
@@ -606,6 +648,7 @@ void describe('with the default settings', () => {
 
       // A new id past the per-connection cap
       for (let i = 0; i < 16; i++) {
+        if (i > 0 && i % 5 === 0) await server.advanceClock(10_000)
         await join(
           capped.socket,
           `noack-cap-${String(i % 4)}`,

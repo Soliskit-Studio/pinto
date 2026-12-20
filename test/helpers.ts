@@ -12,6 +12,7 @@ export interface Server {
   url: string
   /** Everything the server has printed so far */
   output(): string
+  advanceClock(milliseconds: number): Promise<void>
   /** Waits until the server prints `text`, after the first `from` characters */
   waitForOutput(text: string, from?: number): Promise<void>
   stop(): Promise<void>
@@ -22,7 +23,8 @@ export interface Server {
  * credentials, and waits until it listens.
  */
 export async function startServer(
-  env: NodeJS.ProcessEnv = {}
+  env: NodeJS.ProcessEnv = {},
+  { manualClock = false } = {}
 ): Promise<Server> {
   const port = await freePort()
   const childEnv: NodeJS.ProcessEnv = {
@@ -39,9 +41,25 @@ export async function startServer(
   // after a timeout, so the server exits then instead of running on
   const exitWithParent =
     'data:text/javascript,process.stdin.on("end",()=>process.exit()).resume()'
+  // In opted-in test children, advance the monotonic clock without waiting
+  // ten real seconds between the joins used to set up a room.
+  const clockControl = `data:text/javascript,${encodeURIComponent(`
+    import { createInterface } from 'node:readline';
+    let clock = 0;
+    Object.defineProperty(performance, 'now', { value: () => clock });
+    createInterface({ input: process.stdin }).on('line', (line) => {
+      clock += Number(line);
+      console.log('Test clock advanced');
+    });
+  `)}`
   const child = spawn(
     process.execPath,
-    ['--import', exitWithParent, 'src/index.ts'],
+    [
+      '--import',
+      exitWithParent,
+      ...(manualClock ? ['--import', clockControl] : []),
+      'src/index.ts'
+    ],
     { cwd: root, env: childEnv, stdio: ['pipe', 'pipe', 'pipe'] }
   )
   let output = ''
@@ -60,6 +78,12 @@ export async function startServer(
   const server: Server = {
     url: `http://localhost:${String(port)}`,
     output: () => output,
+    async advanceClock(milliseconds) {
+      assert.ok(manualClock, 'the test server must opt into clock control')
+      const from = output.length
+      child.stdin.write(`${String(milliseconds)}\n`)
+      await this.waitForOutput('Test clock advanced', from)
+    },
     async waitForOutput(text, from = 0) {
       const deadline = Date.now() + 10_000
       while (!output.includes(text, from)) {

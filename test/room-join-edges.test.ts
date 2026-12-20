@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { io } from 'socket.io-client'
-import { eventually } from './helpers.ts'
+import { eventually, startServer } from './helpers.ts'
 import {
   answeredCalls,
   attendees,
@@ -487,38 +487,49 @@ void test('a Join refused on every attempt says why and offers Join again', asyn
   }
 })
 
-void test('a later admitted Join clears the refusal notice', async () => {
-  const room = await openRoom('refusal-clears')
-  const holder = io(ready(server, 'server').url, {
-    transports: ['websocket'],
-    forceNew: true
-  })
+void test('a later admitted Join clears the refusal notice after the join allowance recovers', async () => {
+  const on = await startServer({}, { manualClock: true })
   try {
-    await new Promise<void>((resolve) => {
-      holder.emit('join-room', room.name, room.peerId, () => {
-        resolve()
+    const room = await openRoom('refusal-clears', undefined, on)
+    const holder = io(on.url, { transports: ['websocket'], forceNew: true })
+    try {
+      await new Promise<void>((resolve) => {
+        holder.emit('join-room', room.name, room.peerId, () => {
+          resolve()
+        })
       })
-    })
+      await room.page.click('#call')
+      await eventually(
+        async () => (await controls(room.page)).error,
+        'Cannot join: The room still holds your earlier connection. It can take up to a minute to clear. Press Join to try again.',
+        15_000
+      )
+    } finally {
+      holder.close()
+    }
+    await on.waitForOutput(`user: ${room.peerId} - left: ${room.name}`)
+    // The holder has gone, but that does not reset this page's allowance.
     await room.page.click('#call')
     await eventually(
       async () => (await controls(room.page)).error,
-      'Cannot join: The room still holds your earlier connection. It can take up to a minute to clear. Press Join to try again.',
+      'Cannot join: Slow down.'
+    )
+    assert.equal(
+      (await controls(room.page)).status,
+      'Press Join to start the call'
+    )
+
+    await on.advanceClock(10_000)
+    await room.page.click('#call')
+    await eventually(
+      async () => (await controls(room.page)).heading,
+      'You are in refusal-clears',
       15_000
     )
+    assert.equal((await controls(room.page)).error, null)
   } finally {
-    holder.close()
+    await on.stop()
   }
-  // The holder is gone, so the next Join is admitted and the notice goes
-  await ready(server, 'server').waitForOutput(
-    `user: ${room.peerId} - left: ${room.name}`
-  )
-  await room.page.click('#call')
-  await eventually(
-    async () => (await controls(room.page)).heading,
-    'You are in refusal-clears',
-    15_000
-  )
-  assert.equal((await controls(room.page)).error, null)
 })
 
 // Every acknowledgement is dropped at socket.io's ack dispatch, so the

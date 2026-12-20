@@ -8,6 +8,12 @@ import {
   missingTwilioSetting,
   PUBLIC_STUN
 } from './ice-servers.ts'
+import {
+  joinAllowance,
+  limitSignal,
+  listenForSignals,
+  signalAllowance
+} from './connection-allowance.ts'
 import { escapeLogId } from './escape-log-id.ts'
 import { createHostSignIn, readHostSignInSettings } from './host-sign-in.ts'
 
@@ -263,6 +269,13 @@ const HOST_NEEDED_REASON =
 // It checks who is sending and where it goes, and keeps only the fields it
 // knows; the browsers check what the description or candidate says.
 const SIGNAL_MAX_CHARS = 64 * 1024
+const JOIN_WINDOW_MS = 10_000
+const JOINS_PER_WINDOW = 5
+// Leave a full room enough room to send a description and a candidate to
+// each other member at the maximum message size. Ordinary candidates are
+// much smaller. Each event still spends a minimum, even if malformed.
+const SIGNAL_BURST_CHARS = (MEMBERS_PER_ROOM_MAX - 1) * 2 * SIGNAL_MAX_CHARS
+const SIGNAL_EVENT_MIN_CHARS = 1024
 const CONNECTION_ID_RULE = /^[A-Za-z0-9_-]{1,64}$/
 const CONNECTION_ID_REASON =
   'That id cannot join. Reload the page to start with a fresh one.'
@@ -271,7 +284,9 @@ type Signal =
   | { type: 'offer' | 'answer'; connectionId: string; sdp: string }
   | { type: 'candidate'; connectionId: string; candidate: object }
 
-function readSignal(message: unknown): Signal | undefined {
+function readSignal(
+  message: unknown
+): { signal: Signal; chars: number } | undefined {
   if (typeof message !== 'object' || message === null) return undefined
   const { type, connectionId, sdp, candidate } = message as Record<
     string,
@@ -292,7 +307,8 @@ function readSignal(message: unknown): Signal | undefined {
   } else {
     return undefined
   }
-  return JSON.stringify(signal).length > SIGNAL_MAX_CHARS ? undefined : signal
+  const chars = JSON.stringify(signal).length
+  return chars > SIGNAL_MAX_CHARS ? undefined : { signal, chars }
 }
 
 io.on('connection', (socket: Socket) => {
@@ -301,6 +317,7 @@ io.on('connection', (socket: Socket) => {
   // How many ids this connection holds; they are released only when it
   // disconnects, so a count is exact
   let joinedIds = 0
+  const allowJoin = joinAllowance(JOINS_PER_WINDOW, JOIN_WINDOW_MS)
 
   // Refused call setup messages are logged the first time and then every
   // hundredth time on this connection: a genuine mistake still shows up in
@@ -318,6 +335,10 @@ io.on('connection', (socket: Socket) => {
       typeof reply === 'function'
         ? (reply as (value: unknown) => void)
         : undefined
+    if (!allowJoin(performance.now())) {
+      answer?.('Slow down.')
+      return
+    }
     // Malformed requests (a non-string name or a missing id) get no answer;
     // a well-formed name outside the rule is refused with its reason below.
     if (typeof roomId !== 'string' || typeof userId !== 'string' || !userId) {
@@ -412,16 +433,13 @@ io.on('connection', (socket: Socket) => {
   // The sender id must be one this connection joined with, and the receiver
   // must be in that room too; anything else is dropped without an answer, so
   // nobody learns who is or is not in a room they have not joined.
-  socket.on('signal', (from: unknown, to: unknown, message: unknown) => {
-    if (typeof from !== 'string' || typeof to !== 'string') {
-      logRefusal('signal needs a sender and a receiver')
-      return
-    }
-    const signal = readSignal(message)
-    if (!signal) {
-      logRefusal('signal refused: not a call setup message')
-      return
-    }
+  const readAllowedSignal = limitSignal(
+    signalAllowance(SIGNAL_BURST_CHARS, JOIN_WINDOW_MS),
+    SIGNAL_EVENT_MIN_CHARS,
+    readSignal,
+    logRefusal
+  )
+  listenForSignals(socket, readAllowedSignal, (from, to, signal) => {
     for (const members of rooms.values()) {
       if (members.get(from) !== socket.id) continue
       const receiver = members.get(to)
