@@ -47,10 +47,12 @@ const hostSignIn = createHostSignIn(hostSignInSettings)
 // the header.
 const HOSTNAME_SHAPE =
   /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/
+const RENDER_HOSTNAME = process.env.RENDER_EXTERNAL_HOSTNAME
+const HOSTED =
+  RENDER_HOSTNAME !== undefined && HOSTNAME_SHAPE.test(RENDER_HOSTNAME)
 function socketSources(): string[] {
-  const deployed = process.env.RENDER_EXTERNAL_HOSTNAME
-  if (deployed !== undefined) {
-    return HOSTNAME_SHAPE.test(deployed) ? [`wss://${deployed}`] : []
+  if (RENDER_HOSTNAME !== undefined) {
+    return HOSTED ? [`wss://${RENDER_HOSTNAME}`] : []
   }
   return [`ws://localhost:${String(PORT)}`, `ws://127.0.0.1:${String(PORT)}`]
 }
@@ -71,7 +73,9 @@ const CONTENT_SECURITY_POLICY = [
 const PAGE_HEADERS = {
   'Content-Security-Policy': CONTENT_SECURITY_POLICY,
   'X-Content-Type-Options': 'nosniff',
-  'X-Frame-Options': 'DENY'
+  'X-Frame-Options': 'DENY',
+  // Render redirects public HTTP requests before forwarding HTTPS traffic.
+  ...(HOSTED ? { 'Strict-Transport-Security': 'max-age=300' } : {})
 }
 
 const app = express()

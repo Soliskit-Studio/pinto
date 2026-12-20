@@ -189,6 +189,43 @@ void describe('page addresses', () => {
   })
 })
 
+void describe('strict transport security on hosted pages', () => {
+  void test('each hosted HTML route sets a host-only five-minute policy', async () => {
+    const server = await startServer({
+      RENDER_EXTERNAL_HOSTNAME: 'pinto.example.com'
+    })
+    try {
+      for (const method of ['GET', 'HEAD']) {
+        for (const path of ['/', '/index.html', '/room/lobby']) {
+          const response = await fetch(server.url + path, { method })
+          assert.equal(response.status, 200, `${method} ${path}`)
+          assert.equal(
+            response.headers.get('strict-transport-security'),
+            'max-age=300',
+            `${method} ${path}`
+          )
+        }
+      }
+      const asset = await fetch(server.url + '/style.css')
+      assert.equal(asset.headers.get('strict-transport-security'), null)
+    } finally {
+      await server.stop()
+    }
+  })
+
+  for (const hostname of [undefined, 'Bad Host!']) {
+    void test(`no HSTS policy for Render hostname ${String(hostname)}`, async () => {
+      const server = await startServer({ RENDER_EXTERNAL_HOSTNAME: hostname })
+      try {
+        const response = await fetch(server.url + '/')
+        assert.equal(response.headers.get('strict-transport-security'), null)
+      } finally {
+        await server.stop()
+      }
+    })
+  }
+})
+
 void describe('socket sources in the page policy', () => {
   void test('a deployed hostname shapes the policy', async () => {
     const server = await startServer({
