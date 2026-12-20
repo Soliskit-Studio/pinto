@@ -65,14 +65,14 @@
     {
       "shard": "index-relay",
       "target": "index",
-      "mutate": "src/index.ts:127-201",
+      "mutate": "src/index.ts:127-202",
       "tests": "test/config-relay.test.ts test/server.test.ts",
       "timeout": 45
     },
     {
       "shard": "index-104-147",
       "target": "index",
-      "mutate": "src/index.ts:202-239",
+      "mutate": "src/index.ts:203-239",
       "tests": "test/server.test.ts test/default-ports.test.ts test/port-validation.test.ts",
       "browser": "chromium",
       "timeout": 45
