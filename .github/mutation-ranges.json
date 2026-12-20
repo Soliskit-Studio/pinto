@@ -422,7 +422,7 @@
     {
       "shard": "room-config-1-103-a",
       "target": "room-config",
-      "mutate": "public/room-config.js:1-156",
+      "mutate": "public/room-config.js:1-154",
       "mutators": [
         "ConditionalExpression",
         "ArrayDeclaration"
@@ -434,7 +434,7 @@
     {
       "shard": "room-config-1-103-b",
       "target": "room-config",
-      "mutate": "public/room-config.js:1-156",
+      "mutate": "public/room-config.js:1-154",
       "mutators": [
         "StringLiteral",
         "ArithmeticOperator",
@@ -447,7 +447,7 @@
     {
       "shard": "room-config-1-103-c",
       "target": "room-config",
-      "mutate": "public/room-config.js:1-156",
+      "mutate": "public/room-config.js:1-154",
       "mutators": [
         "BlockStatement",
         "EqualityOperator"
@@ -459,7 +459,7 @@
     {
       "shard": "room-config-1-103-d",
       "target": "room-config",
-      "mutate": "public/room-config.js:1-156",
+      "mutate": "public/room-config.js:1-154",
       "mutators": [
         "LogicalOperator",
         "BooleanLiteral",
