@@ -24,6 +24,14 @@ const salutant = http.createServer((req, res) => {
     raw += chunk
   })
   req.on('end', () => {
+    if (
+      req.method !== 'POST' ||
+      req.url !== '/v1/redeem' ||
+      req.headers['content-type'] !== 'application/json'
+    ) {
+      res.writeHead(404).end()
+      return
+    }
     lastBody = JSON.parse(raw) as Record<string, unknown>
     const { status, text } = answer(lastBody)
     res.writeHead(status, { 'Content-Type': 'application/json' }).end(text)
@@ -46,6 +54,7 @@ const signedIn = (epoch: number) => () => ({
 
 interface Recorded {
   status: number
+  type: string
   text: string
   location: string
   cookies: string[]
@@ -58,6 +67,7 @@ function call(
 ) {
   const recorded: Recorded = {
     status: 200,
+    type: '',
     text: '',
     location: '',
     cookies: []
@@ -67,18 +77,21 @@ function call(
       recorded.status = code
       return res
     },
-    type() {
+    type(value: string) {
+      recorded.type = value
       return res
     },
     send(text: string) {
       recorded.text = text
       return res
     },
-    set(_name: string, value: string) {
+    set(name: string, value: string) {
+      assert.equal(name, 'Set-Cookie')
       recorded.cookies.push(value)
       return res
     },
-    append(_name: string, value: string) {
+    append(name: string, value: string) {
+      assert.equal(name, 'Set-Cookie')
       recorded.cookies.push(value)
       return res
     },
@@ -160,6 +173,7 @@ void test('with sign-in off, anyone may start a room and the sign-in pages say s
     const page = await call(handler)
     assert.equal(page.status, 404)
     assert.equal(page.text, 'Host sign-in is not set up on this server.')
+    assert.equal(page.type, 'text')
   }
 })
 
@@ -234,6 +248,7 @@ void test('a callback without its code or its cookie signs nobody in', async () 
       page.text,
       'This sign-in was opened in another browser or has expired. Sign in again.'
     )
+    assert.equal(page.type, 'text')
     assert.deepEqual(page.cookies, [])
   }
   assert.equal(lastBody, undefined)
@@ -242,6 +257,10 @@ void test('a callback without its code or its cookie signs nobody in', async () 
 void test('a refused, malformed or unreachable redemption signs nobody in', async () => {
   const refusals = [
     () => ({ status: 400, text: JSON.stringify({ error: 'invalid' }) }),
+    () => ({
+      status: 500,
+      text: JSON.stringify({ sub: 'owner@example.com', epoch: 1 })
+    }),
     () => ({ status: 200, text: 'null' }),
     () => ({ status: 200, text: 'not json' }),
     () => ({ status: 200, text: JSON.stringify({ epoch: 1 }) }),
@@ -259,6 +278,7 @@ void test('a refused, malformed or unreachable redemption signs nobody in', asyn
     )
     assert.equal(page.status, 400)
     assert.equal(page.text, 'Sign-in could not be completed. Sign in again.')
+    assert.equal(page.type, 'text')
     assert.deepEqual(page.cookies, [])
   }
   // Nothing listens on the closed server's port

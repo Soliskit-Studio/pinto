@@ -16,6 +16,13 @@
       "timeout": 30
     },
     {
+      "shard": "host-sign-in",
+      "target": "host-sign-in",
+      "mutate": "src/host-sign-in.ts",
+      "tests": "test/host-sign-in.test.ts",
+      "timeout": 30
+    },
+    {
       "shard": "ordinal",
       "target": "ordinal",
       "mutate": "public/ordinal.js",
@@ -41,15 +48,15 @@
     {
       "shard": "index-1-34",
       "target": "index",
-      "mutate": "src/index.ts:1-35",
-      "tests": "test/server.test.ts test/default-ports.test.ts test/port-validation.test.ts",
+      "mutate": "src/index.ts:1-43",
+      "tests": "test/server.test.ts test/default-ports.test.ts test/port-validation.test.ts test/server-sign-in.test.ts",
       "browser": "chromium",
       "timeout": 45
     },
     {
       "shard": "index-35-57",
       "target": "index",
-      "mutate": "src/index.ts:36-58",
+      "mutate": "src/index.ts:44-66",
       "tests": "test/server.test.ts test/default-ports.test.ts test/port-validation.test.ts",
       "browser": "chromium",
       "timeout": 45
@@ -57,23 +64,23 @@
     {
       "shard": "index-58-103",
       "target": "index",
-      "mutate": "src/index.ts:59-118",
-      "tests": "test/server.test.ts test/default-ports.test.ts test/port-validation.test.ts test/server-pages.test.ts",
+      "mutate": "src/index.ts:67-132",
+      "tests": "test/server.test.ts test/default-ports.test.ts test/port-validation.test.ts test/server-pages.test.ts test/server-sign-in.test.ts",
       "browser": "chromium",
       "timeout": 45
     },
     {
       "shard": "index-104-147",
       "target": "index",
-      "mutate": "src/index.ts:119-176",
-      "tests": "test/server.test.ts test/default-ports.test.ts test/port-validation.test.ts",
+      "mutate": "src/index.ts:133-195",
+      "tests": "test/server.test.ts test/default-ports.test.ts test/port-validation.test.ts test/server-sign-in.test.ts",
       "browser": "chromium",
       "timeout": 45
     },
     {
       "shard": "index-148-171-a",
       "target": "index",
-      "mutate": "src/index.ts:177-209",
+      "mutate": "src/index.ts:196-228",
       "tests": "test/server.test.ts test/default-ports.test.ts test/port-validation.test.ts",
       "browser": "chromium",
       "timeout": 45,
@@ -89,7 +96,7 @@
     {
       "shard": "index-148-171-b",
       "target": "index",
-      "mutate": "src/index.ts:177-209",
+      "mutate": "src/index.ts:196-228",
       "tests": "test/server.test.ts test/default-ports.test.ts test/port-validation.test.ts",
       "browser": "chromium",
       "timeout": 45,
@@ -102,8 +109,8 @@
     {
       "shard": "index-172-264-a",
       "target": "index",
-      "mutate": "src/index.ts:210-356",
-      "tests": "test/server.test.ts test/default-ports.test.ts test/port-validation.test.ts",
+      "mutate": "src/index.ts:229-382",
+      "tests": "test/server.test.ts test/default-ports.test.ts test/port-validation.test.ts test/server-sign-in.test.ts",
       "browser": "chromium",
       "timeout": 45,
       "mutators": [
@@ -114,8 +121,8 @@
     {
       "shard": "index-172-264-b",
       "target": "index",
-      "mutate": "src/index.ts:210-356",
-      "tests": "test/server.test.ts test/default-ports.test.ts test/port-validation.test.ts",
+      "mutate": "src/index.ts:229-382",
+      "tests": "test/server.test.ts test/default-ports.test.ts test/port-validation.test.ts test/server-sign-in.test.ts",
       "browser": "chromium",
       "timeout": 45,
       "mutators": [
@@ -127,8 +134,8 @@
     {
       "shard": "index-172-264-c",
       "target": "index",
-      "mutate": "src/index.ts:210-356",
-      "tests": "test/server.test.ts test/default-ports.test.ts test/port-validation.test.ts",
+      "mutate": "src/index.ts:229-382",
+      "tests": "test/server.test.ts test/default-ports.test.ts test/port-validation.test.ts test/server-sign-in.test.ts",
       "browser": "chromium",
       "timeout": 45,
       "mutators": [
@@ -142,8 +149,8 @@
     {
       "shard": "index-172-264-d",
       "target": "index",
-      "mutate": "src/index.ts:210-356",
-      "tests": "test/server.test.ts test/default-ports.test.ts test/port-validation.test.ts",
+      "mutate": "src/index.ts:229-382",
+      "tests": "test/server.test.ts test/default-ports.test.ts test/port-validation.test.ts test/server-sign-in.test.ts",
       "browser": "chromium",
       "timeout": 45,
       "mutators": [
@@ -156,7 +163,7 @@
     {
       "shard": "index-265-296",
       "target": "index",
-      "mutate": "src/index.ts:357-388",
+      "mutate": "src/index.ts:383-414",
       "tests": "test/server.test.ts test/default-ports.test.ts",
       "browser": "chromium",
       "timeout": 45

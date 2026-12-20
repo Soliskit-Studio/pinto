@@ -51,19 +51,16 @@ export function readHostSignInSettings(
 }
 
 function isExactOrigin(value: string): boolean {
-  try {
-    return new URL(value).origin === value
-  } catch {
-    return false
-  }
+  return URL.canParse(value) && new URL(value).origin === value
 }
 
+/** A cookie's value, or '' when the header has none by that name */
 function readCookie(header: string | undefined, name: string) {
   for (const part of (header ?? '').split(';')) {
-    const [key, ...rest] = part.trim().split('=')
-    if (key === name) return rest.join('=')
+    const [key, value] = part.trim().split('=')
+    if (key === name) return value
   }
-  return undefined
+  return ''
 }
 
 function sha256(value: string) {
@@ -78,7 +75,7 @@ export function createHostSignIn(
   // under a higher Salutant epoch drops every older session, and one under
   // a lower epoch is refused. Each session maps to when it expires.
   const sessions = new Map<string, number>()
-  let currentEpoch: number | undefined
+  let currentEpoch = -Infinity
 
   function start(_req: Request, res: Response) {
     if (!settings) {
@@ -86,7 +83,7 @@ export function createHostSignIn(
       return
     }
     const secret = randomBytes(32).toString('base64url')
-    const page = new URL('/', settings.salutantOrigin)
+    const page = new URL(settings.salutantOrigin)
     page.searchParams.set('app', settings.pintoOrigin)
     page.searchParams.set('state', sha256(secret))
     res.set(
@@ -110,9 +107,10 @@ export function createHostSignIn(
         signal: AbortSignal.timeout(REDEEM_TIMEOUT_MS)
       })
       if (!response.ok) return undefined
-      const claims = (await response.json()) as Record<string, unknown> | null
-      const epoch = claims?.epoch
-      if (typeof claims?.sub !== 'string' || !Number.isInteger(epoch)) {
+      // A null or non-object answer throws here and signs nobody in
+      const claims = (await response.json()) as Record<string, unknown>
+      const epoch = claims.epoch
+      if (typeof claims.sub !== 'string' || !Number.isInteger(epoch)) {
         return undefined
       }
       return epoch as number
@@ -138,14 +136,11 @@ export function createHostSignIn(
       verifier,
       settings.pintoOrigin
     )
-    if (
-      epoch === undefined ||
-      (currentEpoch !== undefined && epoch < currentEpoch)
-    ) {
+    if (epoch === undefined || epoch < currentEpoch) {
       res.status(400).type('text').send(NOT_COMPLETED)
       return
     }
-    if (currentEpoch === undefined || epoch > currentEpoch) {
+    if (epoch > currentEpoch) {
       sessions.clear()
       currentEpoch = epoch
     }
@@ -169,9 +164,7 @@ export function createHostSignIn(
   function mayStartRoom(cookieHeader: string | undefined) {
     if (!settings) return true
     const sessionId = readCookie(cookieHeader, SESSION_COOKIE)
-    const expiresAt =
-      sessionId === undefined ? undefined : sessions.get(sessionId)
-    return expiresAt !== undefined && expiresAt > now()
+    return (sessions.get(sessionId) ?? 0) > now()
   }
 
   return { start, callback, mayStartRoom }
