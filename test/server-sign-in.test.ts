@@ -147,8 +147,12 @@ void describe('with sign-in settings', () => {
     assert.ok(session)
 
     const guest = await connect()
+    const outputStart = server.output().length
     assert.equal(await join(guest, 'planning', 'guest-1'), HOST_NEEDED)
-    assert.match(server.output(), /join-room refused: no host signed in/)
+    await server.waitForOutput(
+      'join-room refused: no host signed in',
+      outputStart
+    )
 
     const host = await connect(`other=1; ${session}`)
     assert.deepEqual(await join(host, 'planning', 'host-1'), [])
