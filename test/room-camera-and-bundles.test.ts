@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { test } from 'node:test'
 import { eventually } from './helpers.ts'
 import {
+  audioStates,
   beforeJoining,
   controls,
   gatedCapture,
@@ -172,6 +173,9 @@ void test('a microphone that ends on its own shows as muted, and Unmute captures
   const room = await openRoom(name)
   await join(room)
   await eventually(() => room.page.textContent('#mute'), 'Mute')
+  // The button already says Mute while the microphone capture is pending.
+  const readAudioStates = audioStates(room.page)
+  await eventually(async () => (await readAudioStates()).includes('live'), true)
 
   // A stop from script fires no ended event; nothing else tells the page
   await room.page.evaluate(() => {
