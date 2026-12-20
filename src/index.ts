@@ -182,7 +182,9 @@ app.get('/config', async (req, res) => {
     res.json({ iceServers: PUBLIC_STUN, ...TEST_TIMINGS })
     return
   }
-  if (!socketsInRooms.has(req.get(RELAY_SOCKET_HEADER) ?? '')) {
+  // A missing header reads as the text "undefined", which no connection id
+  // can be, so a request without one never counts as a member
+  if (!socketsInRooms.has(String(req.get(RELAY_SOCKET_HEADER)))) {
     // Before a page joins it gets the public STUN server and a note that
     // relays follow once its room connection holds an id
     res.json({
