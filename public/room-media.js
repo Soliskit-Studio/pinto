@@ -139,6 +139,10 @@ function sendAudio(track) {
 export const errorReason = (error) =>
   error instanceof Error ? error.message : String(error)
 
+/** The name of a failed camera or microphone request, for the error report */
+/** @param {unknown} error */
+const errorName = (error) => (error instanceof Error ? error.name : undefined)
+
 /** Stops all capture and puts the placeholder tracks back */
 export function stopCapture() {
   cameraRequest++
@@ -173,7 +177,9 @@ export async function applyCamera() {
         state.cameraOn = false
         showError(
           'Camera and microphone',
-          `Pinto can't reach your camera or microphone: ${errorReason(error)}`
+          `Pinto can't reach your camera or microphone: ${errorReason(error)}`,
+          'Camera and microphone',
+          errorName(error)
         )
         render()
         return
@@ -239,7 +245,9 @@ export async function applyMic() {
       state.muted = true
       showError(
         'Camera and microphone',
-        `Pinto can't reach your camera or microphone: ${errorReason(error)}`
+        `Pinto can't reach your camera or microphone: ${errorReason(error)}`,
+        'Camera and microphone',
+        errorName(error)
       )
       render()
       return

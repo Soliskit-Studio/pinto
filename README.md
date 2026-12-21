@@ -47,9 +47,10 @@ Before joining, the camera and microphone buttons choose how you join; they do n
 | `src/ice-servers.ts`        | Fetches STUN and TURN servers from Twilio, with a fallback |
 | `src/escape-log-id.ts`      | Makes a caller-supplied id safe to write to the log        |
 | `src/host-sign-in.ts`       | Host sign-in through Salutant, and who may start a room    |
+| `src/error-reports.ts`      | Checks the error reports the room page sends               |
 | `public/`                   | The web client, served as is                               |
 | `public/home.js`            | Home page: clock and room name form                        |
-| `public/page-error.js`      | Shows page-level failures, even when `room.js` never runs  |
+| `public/page-error.js`      | Shows page-level failures and sends each error's report    |
 | `public/room.js`            | Room page entry: loads the room modules and renders        |
 | `public/room-*.js`          | Room page modules: state, config, media, pairing, calls    |
 | `public/element.js`         | Finds an element by id and checks its type                 |
@@ -86,6 +87,7 @@ With `SALUTANT_ORIGIN` and `PINTO_ORIGIN` set, only a signed-in host can be the 
 | `/config`                     | `{ iceServers }` for the client, with relays only for a joined connection        |
 | `/sign-in`                    | Starts host sign-in through Salutant                                             |
 | `/auth/callback`              | Completes host sign-in and sets the host session cookie                          |
+| `/report`                     | Takes the room page's error reports and writes each to the server log            |
 | `/socket.io`                  | Socket.IO, with `join-room`, `signal`, `user-connected`, and `user-disconnected` |
 | `/socket.io/socket.io.min.js` | Socket.IO browser client, served by Socket.IO                                    |
 
@@ -119,6 +121,7 @@ Node's built-in test runner runs every `test/*.test.ts` file. Like the server, t
 | `test/escape-log-id.test.ts`    | `escapeLogId()`: line breaks and control characters in logged ids                                                    |
 | `test/host-sign-in.test.ts`     | Host sign-in settings, redemption, sessions and epochs, against a stand-in Salutant                                  |
 | `test/server-sign-in.test.ts`   | Host sign-in at the server: refused settings, the sign-in pages and who may start a room                             |
+| `test/server-reports.test.ts`   | Error reports at the server: the log line, refused reports and the hourly cap                                        |
 | `test/contrast.test.ts`         | Text contrast of the pages' controls                                                                                 |
 | `test/pinch-zoom.test.ts`       | Pages allow pinch zoom                                                                                               |
 | `test/video-width.test.ts`      | Remote video and room name fit the page width                                                                        |

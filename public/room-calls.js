@@ -164,7 +164,8 @@ export function addCall(call, { retry = false } = {}) {
             ? `Detail: ${detail}`
             : 'No further error details are available.'
         }`,
-        call.connectionId
+        call.connectionId,
+        error.type
       )
       removeCall(call.peer)
     }

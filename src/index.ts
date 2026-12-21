@@ -1,7 +1,7 @@
 import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import express from 'express'
+import express, { type ErrorRequestHandler, type RequestHandler } from 'express'
 import { Server as SocketServer, type Socket } from 'socket.io'
 import {
   getIceServers,
@@ -17,6 +17,7 @@ import {
 } from './connection-allowance.ts'
 import { escapeLogId } from './escape-log-id.ts'
 import { createHostSignIn, readHostSignInSettings } from './host-sign-in.ts'
+import { readErrorReport } from './error-reports.ts'
 
 function resolvePort(): number {
   const configured = process.env.PORT
@@ -145,6 +146,31 @@ app.get('/sign-in', (req, res) => {
 app.get('/auth/callback', async (req, res) => {
   await hostSignIn.callback(req, res)
 })
+// An unreadable, oversize or non-JSON body is refused like an unknown field.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Express treats only a four-parameter handler as an error handler
+const refuseReportBody: ErrorRequestHandler = (_error, _req, res, _next) => {
+  res.status(400).end()
+}
+
+// Each error the room page shows arrives here once per page. The log keeps
+// only the checked report; anything else is refused without a log line. A
+// cap for the whole server keeps a flood of reports out of the log.
+const REPORTS_PER_HOUR = 60
+const allowReport = joinAllowance(REPORTS_PER_HOUR, 3_600_000)
+const takeReport: RequestHandler = (req, res) => {
+  const report = readErrorReport(req.body)
+  if (report === undefined) {
+    res.status(400).end()
+    return
+  }
+  if (!allowReport(performance.now())) {
+    res.status(429).end()
+    return
+  }
+  console.log(`error report: ${report}`)
+  res.status(204).end()
+}
+app.post('/report', express.json({ limit: 2048 }), takeReport, refuseReportBody)
 app.get('/room/:roomId', (_req, res) => {
   res.set(PAGE_HEADERS)
   res.sendFile('room.html', { root: publicDir })

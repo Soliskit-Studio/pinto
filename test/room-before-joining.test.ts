@@ -1,16 +1,19 @@
 // Room page checks before the person joins: controls, camera, microphone and photo.
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { describe, test } from 'node:test'
-import { eventually } from './helpers.ts'
+import { after, before, describe, test } from 'node:test'
+import { eventually, startServer, type Server } from './helpers.ts'
 import {
   audioStates,
   beforeJoining,
   controls,
+  fixPageId,
   image,
   inCall,
   join,
+  newPage,
   openRoom,
+  ready,
   selfColors,
   showsCamera,
   withoutCamera
@@ -314,5 +317,103 @@ void describe('before joining', () => {
       false
     )
     assert.match((await shown()) ?? '', /still broken/)
+  })
+})
+
+void describe('error reports', () => {
+  // A server of its own, so the cap for the whole server is not spent by
+  // the other tests' errors
+  let own: Server | undefined
+  before(async () => {
+    own = await startServer()
+  })
+  after(async () => {
+    await own?.stop()
+  })
+
+  /** The reports the server logged after `from`, read back as objects */
+  const reports = (from: number) =>
+    ready(own, 'server')
+      .output()
+      .slice(from)
+      .split('\n')
+      .filter((line) => line.startsWith('error report: '))
+      .map(
+        (line) =>
+          JSON.parse(line.slice('error report: '.length)) as Record<
+            string,
+            unknown
+          >
+      )
+
+  void test('each kind of error the page shows goes to the log once, with fixed details only', async () => {
+    const server = ready(own, 'server')
+    const from = server.output().length
+    const page = await newPage(withoutCamera, server)
+    const peerId = await fixPageId(page)
+    await page.goto('/room/report-room')
+    await page.locator('#call:enabled').waitFor()
+
+    // Joining asks for the microphone, which fails: one report
+    await page.click('#call')
+    await server.waitForOutput('"kind":"Camera and microphone"', from)
+    const [first] = reports(from)
+    assert.deepEqual(Object.keys(first), [
+      'kind',
+      'type',
+      'browser',
+      'system',
+      'device',
+      'camera',
+      'microphone',
+      'joined'
+    ])
+    assert.deepEqual(
+      { ...first, browser: undefined, system: undefined, joined: undefined },
+      {
+        kind: 'Camera and microphone',
+        type: 'NotAllowedError',
+        browser: undefined,
+        system: undefined,
+        device: 'computer',
+        camera: false,
+        microphone: false,
+        joined: undefined
+      }
+    )
+    assert.match(String(first.browser), /^(?:Chrome|Safari) [1-9]\d*$/)
+    assert.match(String(first.system), /^(?:Linux|macOS)$/)
+    assert.equal(typeof first.joined, 'boolean')
+
+    // The same error again is not sent again
+    await page.click('#mute')
+    await eventually(async () => (await controls(page)).mute, 'Unmute')
+
+    // A page error is a kind of its own, sent once with no room details
+    await page.evaluate(() => {
+      setTimeout(() => {
+        throw new Error('first')
+      })
+      setTimeout(() => {
+        throw new Error('second')
+      }, 50)
+    })
+    await server.waitForOutput('"kind":"Page error"', from)
+    await sleep(1_000)
+    const sent = reports(from)
+    assert.equal(sent.length, 2, JSON.stringify(sent))
+    assert.deepEqual(Object.keys(sent[1]), [
+      'kind',
+      'browser',
+      'system',
+      'device'
+    ])
+    const logged = server.output().slice(from)
+    for (const line of logged
+      .split('\n')
+      .filter((entry) => entry.startsWith('error report: '))) {
+      assert.ok(!line.includes('report-room'), line)
+      assert.ok(!line.includes(peerId), line)
+    }
   })
 })

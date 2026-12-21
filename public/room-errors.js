@@ -1,6 +1,7 @@
 // @ts-check
 // The error box: one entry per kind of problem, so concurrent problems stay visible.
 import { errorBox } from './room-elements.js'
+import { state } from './room-state.js'
 
 // One entry per kind of problem, so concurrent problems all stay visible
 /** @type {Map<string, { heading: HTMLHeadingElement, message: HTMLParagraphElement }>} */
@@ -10,8 +11,9 @@ const errorEntries = new Map()
  * @param {string} heading
  * @param {string} message
  * @param {string} key
+ * @param {string} [type] the error's own name, for the report
  */
-export function showError(heading, message, key = heading) {
+export function showError(heading, message, key = heading, type) {
   let entry = errorEntries.get(key)
   if (!entry) {
     const box = document.createElement('div')
@@ -25,6 +27,12 @@ export function showError(heading, message, key = heading) {
   entry.heading.textContent = heading
   entry.message.textContent = message
   errorBox.hidden = false
+  void window.pintoReportError?.(heading, {
+    type,
+    camera: state.cameraOn,
+    microphone: !state.muted,
+    joined: state.roomPhase === 'joined'
+  })
 }
 
 /** Clears only the warning whose cause has recovered. */
