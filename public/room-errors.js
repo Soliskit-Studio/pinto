@@ -1,6 +1,18 @@
 // @ts-check
 // The error box: one entry per kind of problem, so concurrent problems stay visible.
 import { errorBox } from './room-elements.js'
+import { reportDiagnostic } from './room-diagnostics.js'
+import { state } from './room-state.js'
+
+const diagnosticCodes = new Map([
+  ['Browser not supported', 'unsupported-browser'],
+  ['Call connection', 'call-connection'],
+  ['Connection problem', 'connection-problem'],
+  ['Camera and microphone', 'media'],
+  ['Photo', 'photo'],
+  ['Cannot join', 'cannot-join'],
+  ['Room in use', 'room-in-use']
+])
 
 // One entry per kind of problem, so concurrent problems all stay visible
 /** @type {Map<string, { heading: HTMLHeadingElement, message: HTMLParagraphElement }>} */
@@ -25,6 +37,13 @@ export function showError(heading, message, key = heading) {
   entry.heading.textContent = heading
   entry.message.textContent = message
   errorBox.hidden = false
+  const code = diagnosticCodes.get(heading)
+  if (code)
+    void reportDiagnostic(code, {
+      cameraOn: state.cameraOn,
+      muted: state.muted,
+      joined: state.joined
+    })
 }
 
 /** Clears only the warning whose cause has recovered. */

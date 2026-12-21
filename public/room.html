@@ -21,6 +21,16 @@
     <script type="module" src="/room.js"></script>
   </head>
   <body class="room">
+    <details class="diagnostics-notice">
+      <summary>Automatic error reporting (when enabled)</summary>
+      <p>
+        When error reporting is active, Pinto automatically sends a fixed error
+        code, browser and device type, and whether the camera is on, the mic is
+        muted or you joined. The Pinto owner reads reports in private Cloudflare
+        storage, within free storage and applicable privacy limits. No room
+        names, error text, audio or video are sent.
+      </p>
+    </details>
     <div id="error" role="alert" hidden></div>
     <h1 id="title"></h1>
     <h2 id="status" role="status"></h2>
