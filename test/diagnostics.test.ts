@@ -313,10 +313,7 @@ void test('a visible synthetic page error sends only the fixed code and does not
       await page.waitForFunction(
         () => !document.querySelector<HTMLButtonElement>('#call')?.disabled
       )
-      assert.equal(
-        await page.locator('.diagnostics-notice summary').isVisible(),
-        true
-      )
+      assert.equal(await page.locator('.diagnostics-notice').isVisible(), true)
       assert.deepEqual(requests, [])
       const posted = page.waitForRequest(
         (request) =>

@@ -31,6 +31,10 @@
     "lines": 100,
     "functions": 100
   },
+  "public/room-diagnostics.js": {
+    "lines": 93.33,
+    "functions": 100
+  },
   "public/room-elements.js": {
     "lines": 100,
     "functions": null
