@@ -23,6 +23,10 @@
     parts.heading.textContent = 'Page error'
     parts.detail.textContent = message
     box.hidden = false
+    void import('./room-diagnostics.js').then(
+      ({ reportDiagnostic }) => reportDiagnostic('page-error'),
+      () => undefined
+    )
   }
   window.addEventListener(
     'error',
