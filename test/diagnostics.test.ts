@@ -347,3 +347,81 @@ void test('a visible synthetic page error sends only the fixed code and does not
     await server.stop()
   }
 })
+
+void test('displayed room errors send their fixed codes and only the current call flags', async () => {
+  const server = await startServer({
+    PINTO_DIAGNOSTIC_ENDPOINT: '',
+    PINTO_DIAGNOSTIC_SECRET: ''
+  })
+  try {
+    const browser = await launchBrowser()
+    try {
+      const page = await browser.newPage()
+      const methods: string[] = []
+      page.on('request', (request) => {
+        if (new URL(request.url()).pathname === '/diagnostics')
+          methods.push(request.method())
+      })
+      await page.route('**/diagnostics', (route) =>
+        route.fulfill({ status: 204 })
+      )
+      await page.goto(server.url + '/room/synthetic-errors')
+      await page.waitForFunction(
+        () => !document.querySelector<HTMLButtonElement>('#call')?.disabled
+      )
+      const cases = [
+        ['Browser not supported', 'unsupported-browser'],
+        ['Call connection', 'call-connection'],
+        ['Connection problem', 'connection-problem'],
+        ['Camera and microphone', 'media'],
+        ['Photo', 'photo'],
+        ['Cannot join', 'cannot-join'],
+        ['Room in use', 'room-in-use']
+      ] as const
+      let i = 0
+      for (const [heading, code] of cases) {
+        const flags = {
+          cameraOn: (i & 1) !== 0,
+          muted: (i & 2) !== 0,
+          joined: (i & 4) !== 0
+        }
+        const posted = page.waitForRequest(
+          (request) =>
+            new URL(request.url()).pathname === '/diagnostics' &&
+            request.method() === 'POST',
+          { timeout: 5_000 }
+        )
+        await page.evaluate(
+          async ({ heading, flags, first }) => {
+            const { showError } = (await import(
+              new URL('/room-errors.js', location.origin).href
+            )) as typeof import('../public/room-errors.js')
+            const { state } = (await import(
+              new URL('/room-state.js', location.origin).href
+            )) as typeof import('../public/room-state.js')
+            Object.assign(state, flags)
+            if (first) showError('Unlisted local error', 'Unlisted detail')
+            showError(heading, 'Private synthetic detail')
+            showError(heading, 'Second private synthetic detail')
+          },
+          { heading, flags, first: i === 0 }
+        )
+        const body = (await posted).postData()
+        assert.ok(body)
+        assert.deepEqual(readDiagnostic(JSON.parse(body) as unknown), {
+          code,
+          browser: 'chrome',
+          device: 'computer',
+          ...flags
+        })
+        assert.doesNotMatch(body, /detail/i)
+        i += 1
+      }
+      assert.deepEqual(methods, ['GET', ...cases.map(() => 'POST')])
+    } finally {
+      await browser.close()
+    }
+  } finally {
+    await server.stop()
+  }
+})
