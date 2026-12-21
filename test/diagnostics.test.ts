@@ -46,17 +46,15 @@ void test('rejects everything outside the fixed report schema', () => {
     assert.equal(readDiagnostic(bad), undefined)
 })
 
-void test('the actual room advertises reporting but the stock server sends nothing without the approved sink', async () => {
+void test('the actual room has no diagnostics notice and the stock server sends nothing without the approved sink', async () => {
   const server = await startServer({
     PINTO_DIAGNOSTIC_ENDPOINT: '',
     PINTO_DIAGNOSTIC_SECRET: ''
   })
   try {
     const room = await fetch(server.url + '/room/garden')
-    assert.match(
-      await room.text(),
-      /When error reporting is active, Pinto automatically sends/
-    )
+    assert.equal(room.status, 200)
+    assert.doesNotMatch(await room.text(), /diagnostics-notice/)
     const response = await fetch(server.url + '/diagnostics')
     assert.equal(response.status, 404)
     assert.doesNotMatch(server.output(), /call-connection|fake private text/)
@@ -313,7 +311,7 @@ void test('a visible synthetic page error sends only the fixed code and does not
       await page.waitForFunction(
         () => !document.querySelector<HTMLButtonElement>('#call')?.disabled
       )
-      assert.equal(await page.locator('.diagnostics-notice').isVisible(), true)
+      assert.equal(await page.locator('.diagnostics-notice').count(), 0)
       assert.deepEqual(requests, [])
       const posted = page.waitForRequest(
         (request) =>

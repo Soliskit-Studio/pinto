@@ -133,12 +133,6 @@ input::placeholder {
   min-height: 0;
 }
 
-.diagnostics-notice {
-  font-size: 0.75rem;
-  padding: 0.25rem 0.75rem;
-  text-align: center;
-}
-
 .attendees {
   flex: 1;
   min-height: 0;
