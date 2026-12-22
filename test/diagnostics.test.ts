@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
+import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import { test } from 'node:test'
 import express from 'express'
 import worker from '../diagnostics-worker/index.ts'
 import { readDiagnostic } from '../src/diagnostic-report.ts'
+import { diagnosticAssets } from '../src/diagnostic-assets.ts'
 import { diagnosticRoutes, diagnosticSink } from '../src/diagnostics.ts'
-import { launchBrowser, startServer } from './helpers.ts'
+import { eventually, launchBrowser, startServer } from './helpers.ts'
 
 const secret = 's'.repeat(43)
 const sinkUrl = 'https://fake.example.workers.dev/reports'
@@ -66,7 +69,8 @@ void test('the actual room has no diagnostics notice and the stock server sends 
 void test('the configured stock app exposes only a no-content readiness check before an error', async () => {
   const server = await startServer({
     PINTO_DIAGNOSTIC_ENDPOINT: sinkUrl,
-    PINTO_DIAGNOSTIC_SECRET: secret
+    PINTO_DIAGNOSTIC_SECRET: secret,
+    RENDER_GIT_COMMIT: release
   })
   try {
     const response = await fetch(server.url + '/diagnostics')
@@ -270,7 +274,9 @@ void test('the Worker has only an authenticated bounded append, with no read or 
     (await worker.fetch(post(JSON.stringify(report)), env)).status,
     204
   )
-  assert.deepEqual(writes, [['call-connection', 'safari', 'phone', 0, 1, 1]])
+  assert.deepEqual(writes, [
+    ['call-connection', 'safari', 'phone', 0, 1, 1, null, null]
+  ])
   const early = { code: 'page-error', browser: 'other', device: 'computer' }
   assert.equal(
     (await worker.fetch(post(JSON.stringify(early)), env)).status,
@@ -280,6 +286,8 @@ void test('the Worker has only an authenticated bounded append, with no read or 
     'page-error',
     'other',
     'computer',
+    null,
+    null,
     null,
     null,
     null
@@ -332,7 +340,7 @@ void test('a visible synthetic page error sends only the fixed code and does not
       assert.equal(saved.code, 'page-error')
       assert.deepEqual(Object.keys(saved).sort(), ['browser', 'code', 'device'])
       assert.equal(request.headers()['cookie'], undefined)
-      assert.equal(request.headers()['referer'], undefined)
+      assert.equal(request.headers()['referer'] ?? '', '')
       assert.match(
         await page.locator('#error').innerText(),
         /FAKE-DETAIL-DO-NOT-SEND/
@@ -423,5 +431,388 @@ void test('displayed room errors send their fixed codes and only the current cal
     }
   } finally {
     await server.stop()
+  }
+})
+
+const release = 'abcdef0123456789abcdef0123456789abcdef01'
+const testCrash = {
+  kind: 'exception',
+  release,
+  errorClass: 'TypeError',
+  frames: [{ asset: 'room-config.js', line: 5, column: 9 }]
+} as const
+const earlyReport = { code: 'page-error', browser: 'other', device: 'computer' }
+
+void test('crash validation only admits exact known release and bounded source fields', () => {
+  const frame = testCrash.frames[0]
+  const asset = { kind: 'asset', release, asset: 'room-config.js' }
+  assert.deepEqual(readDiagnostic({ ...earlyReport, crash: testCrash }), {
+    ...earlyReport,
+    crash: testCrash
+  })
+  assert.deepEqual(readDiagnostic({ ...earlyReport, crash: asset }), {
+    ...earlyReport,
+    crash: asset
+  })
+  for (const crash of [
+    null,
+    [],
+    'raw-stack',
+    {},
+    { ...testCrash, release: 'short' },
+    { ...testCrash, release: 8 },
+    { ...testCrash, kind: 'local error' },
+    { ...testCrash, stack: 'private stack' },
+    { ...testCrash, errorClass: 'Custom error: private' },
+    { ...testCrash, errorClass: null },
+    { ...testCrash, frames: 'private' },
+    { ...testCrash, frames: [] },
+    { ...testCrash, frames: [frame, frame, frame, frame] },
+    { ...testCrash, frames: [null] },
+    { ...testCrash, frames: [{ ...frame, note: 'secret' }] },
+    {
+      ...testCrash,
+      frames: [{ ...frame, asset: 'https://example.invalid/room-config.js' }]
+    },
+    { ...testCrash, frames: [{ ...frame, asset: 1 }] },
+    { ...testCrash, frames: [{ ...frame, line: '1' }] },
+    { ...testCrash, frames: [{ ...frame, line: 1.1 }] },
+    { ...testCrash, frames: [{ ...frame, line: 0 }] },
+    { ...testCrash, frames: [{ ...frame, column: 1_000_001 }] },
+    { ...testCrash, frames: [{ ...frame, column: 0 }] },
+    { ...asset, frames: [] },
+    { ...asset, asset: 'private-asset.js' },
+    { ...asset, asset: 1 }
+  ])
+    assert.equal(readDiagnostic({ ...earlyReport, crash }), undefined)
+  assert.equal(readDiagnostic({ ...report, crash: testCrash }), undefined)
+})
+
+void test('the dormant stock room keeps its scripts; an enabled stock room serves its exact release only', async () => {
+  const pinpoint = `/pinto-release/${release}`
+  const enabled = {
+    PINTO_DIAGNOSTIC_ENDPOINT: sinkUrl,
+    PINTO_DIAGNOSTIC_SECRET: secret
+  }
+  for (const [settings, tagged] of [
+    [
+      {
+        PINTO_DIAGNOSTIC_ENDPOINT: '',
+        PINTO_DIAGNOSTIC_SECRET: '',
+        RENDER_GIT_COMMIT: release
+      },
+      false
+    ],
+    [{ ...enabled, RENDER_GIT_COMMIT: '' }, false],
+    [{ ...enabled, RENDER_GIT_COMMIT: 'not-a-commit' }, false],
+    [{ ...enabled, RENDER_GIT_COMMIT: release }, true]
+  ] as const) {
+    const server = await startServer(settings)
+    try {
+      const page = await fetch(server.url + '/room/synthetic')
+      const html = await page.text()
+      const tag = tagged ? pinpoint : ''
+      assert.ok(html.includes(`src="${tag}/page-error.js"`))
+      assert.ok(html.includes(`src="${tag}/room.js"`))
+      const versioned = await fetch(server.url + pinpoint + '/room.js')
+      assert.equal(versioned.status, tagged ? 200 : 404)
+      assert.equal(
+        (await fetch(server.url + '/diagnostics')).status,
+        tagged ? 204 : 404
+      )
+      if (tagged) {
+        assert.equal(page.headers.get('cache-control'), 'no-store')
+        const bytes = await readFile(
+          new URL('../public/room.js', import.meta.url),
+          'utf8'
+        )
+        assert.equal(await versioned.text(), bytes)
+        assert.equal(
+          (
+            await fetch(
+              server.url + '/pinto-release/' + '0'.repeat(40) + '/room.js'
+            )
+          ).status,
+          404
+        )
+        assert.equal(
+          (await fetch(server.url + pinpoint + '/room.html')).status,
+          404
+        )
+        const old = await fetch(server.url + '/diagnostics', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            ...earlyReport,
+            crash: { ...testCrash, release: '0'.repeat(40) }
+          })
+        })
+        assert.equal(old.status, 400)
+      }
+    } finally {
+      await server.stop()
+    }
+  }
+})
+
+void test('a stored crash identifies the exact synthetic release and source without private strings', async () => {
+  const db = new DatabaseSync(':memory:')
+  db.exec(
+    await readFile(
+      new URL('../diagnostics-worker/schema.sql', import.meta.url),
+      'utf8'
+    )
+  )
+  const oldDb = new DatabaseSync(':memory:')
+  oldDb.exec(
+    'CREATE TABLE reports (code TEXT, browser TEXT, device TEXT, camera INTEGER, muted INTEGER, joined INTEGER)'
+  )
+  oldDb.exec("INSERT INTO reports (code) VALUES ('page-error')")
+  oldDb.exec(
+    await readFile(
+      new URL('../diagnostics-worker/add-crash-columns.sql', import.meta.url),
+      'utf8'
+    )
+  )
+  assert.deepEqual(
+    { ...oldDb.prepare('SELECT code, crash, crash_group FROM reports').get() },
+    { code: 'page-error', crash: null, crash_group: null }
+  )
+  oldDb.close()
+  const toWorker: typeof fetch = async (address, init) => {
+    assert.ok(init && typeof init.body === 'string')
+    const headers = new Headers(init.headers)
+    headers.set('content-length', String(Buffer.byteLength(init.body)))
+    return worker.fetch(new Request(address, { ...init, headers }), {
+      REPORT_SECRET: secret,
+      REPORTS: {
+        prepare(sql) {
+          return {
+            bind(...values) {
+              return {
+                run() {
+                  db.prepare(sql).run(...values)
+                  return Promise.resolve()
+                }
+              }
+            }
+          }
+        }
+      }
+    })
+  }
+  const app = express()
+  const publicDir = fileURLToPath(new URL('../public/', import.meta.url))
+  const base = `/pinto-release/${release}`
+  const privateValues = [
+    'fake-room-name',
+    '192.0.2.4',
+    'caller@example.invalid',
+    'private-argument',
+    'fake-private-path'
+  ]
+  const forbidden = new RegExp(
+    privateValues.map((x) => x.replaceAll('.', '\\.')).join('|')
+  )
+  const payload = privateValues.join(' ')
+  const seeded = [
+    {
+      kind: 'exception',
+      asset: 'room-config.js',
+      line: 3,
+      class: 'TypeError',
+      source: `function seeded() {\n  const privateMessage = ${JSON.stringify(payload)}\n  throw new TypeError(privateMessage)\n}\nseeded()`
+    },
+    {
+      kind: 'rejection',
+      asset: 'room-state.js',
+      line: 4,
+      class: 'ReferenceError',
+      source: `function parentFrame() {\n  return childFrame()\n}\nfunction childFrame() { throw new ReferenceError(${JSON.stringify(payload)}) }\nPromise.resolve().then(parentFrame)`
+    },
+    {
+      kind: 'asset',
+      asset: 'room-media.js',
+      line: null,
+      class: null,
+      source: null
+    }
+  ] as const
+  for (const crash of seeded) {
+    app.get(base + '/' + crash.asset, (_request, response) => {
+      if (crash.source === null) response.status(404).end()
+      else response.type('text/javascript').send(crash.source)
+    })
+  }
+  diagnosticAssets(app, publicDir, release)
+  app.use(express.static(publicDir))
+  const sink = diagnosticSink(sinkUrl, secret, toWorker)
+  assert.ok(sink)
+  app.use('/diagnostics', diagnosticRoutes(sink, release))
+  app.get('/room/:id', (request, response) =>
+    response
+      .type('html')
+      .send(
+        `<div id="error" hidden></div><script src="${request.query.versioned === 'yes' ? base : ''}/page-error.js"></script>`
+      )
+  )
+  const server = app.listen(0, '127.0.0.1')
+  try {
+    await new Promise<void>((resolve) => server.once('listening', resolve))
+    const address = server.address()
+    assert.ok(address && typeof address !== 'string')
+    const local = `http://127.0.0.1:${String(address.port)}`
+    const browser = await launchBrowser()
+    try {
+      const scrubPage = await browser.newPage()
+      try {
+        await scrubPage.goto(local + '/room/scrub')
+        const scrubbed = await scrubPage.evaluate(
+          async ({ release, base }) => {
+            const { describeCrash } = (await import(
+              location.origin + '/room-crash.js'
+            )) as typeof import('../public/room-crash.js')
+            const known = location.origin + base + '/room-config.js'
+            const wrong =
+              location.origin +
+              base.replace(release, 'd'.repeat(40)) +
+              '/room-state.js'
+            const rejected = [
+              'not a url',
+              'https://other.invalid' + base + '/room-config.js',
+              known + '?private-argument',
+              known + '#fake-private-path',
+              known + '/extra',
+              location.origin + '/room-config.js',
+              location.origin + base + '/secret.js',
+              location.origin +
+                base.replace(release, 'wrong') +
+                '/room-config.js',
+              'http://alias:private-argument@' +
+                location.host +
+                base +
+                '/room-config.js'
+            ].map((source) => describeCrash('asset', undefined, source, 0, 0))
+            const reason = new Error('private-argument')
+            reason.name = 'private-argument'
+            reason.stack = [
+              'Error: private-argument',
+              '    at https://other.invalid/room-config.js:55:1',
+              `    at callback (${known}:5:9)`,
+              `another@${wrong}:4:1`,
+              `next@${known}:6:2`,
+              `invalid@${known}:0:1`,
+              `last@${known}:7:3`,
+              `ignored@${known}:8:4`
+            ].join('\n')
+            const normalized = describeCrash('rejection', reason, '', 0, 0)
+            const withoutLine = describeCrash(
+              'exception',
+              undefined,
+              known,
+              0,
+              1
+            )
+            delete reason.stack
+            const noStack = describeCrash('rejection', reason, '', 0, 0)
+            return { rejected, normalized, withoutLine, noStack }
+          },
+          { release, base }
+        )
+        assert.ok(scrubbed.rejected.every((entry) => entry === undefined))
+        assert.equal(scrubbed.withoutLine, undefined)
+        assert.equal(scrubbed.noStack, undefined)
+        assert.deepEqual(scrubbed.normalized, {
+          kind: 'rejection',
+          release,
+          errorClass: 'other',
+          frames: [
+            { asset: 'room-config.js', line: 5, column: 9 },
+            { asset: 'room-config.js', line: 6, column: 2 },
+            { asset: 'room-config.js', line: 7, column: 3 }
+          ]
+        })
+      } finally {
+        await scrubPage.close()
+      }
+
+      for (const [index, seed] of [...seeded, ...seeded].entries()) {
+        const page = await browser.newPage()
+        try {
+          const mode = index < seeded.length ? 'yes' : 'no'
+          await page.goto(local + '/room/fake-room-name?versioned=' + mode)
+          const post = page.waitForRequest(
+            (r) =>
+              r.method() === 'POST' &&
+              new URL(r.url()).pathname === '/diagnostics'
+          )
+          await page.evaluate((src) => {
+            const script = document.createElement('script')
+            script.src = src
+            document.body.append(script)
+          }, `${base}/${seed.asset}`)
+          const request = await post
+          assert.doesNotMatch(request.postData() ?? '', forbidden)
+          assert.equal(request.headers()['referer'] ?? '', '')
+          assert.equal(request.headers()['cookie'], undefined)
+          await eventually(
+            () =>
+              Promise.resolve(
+                Number(db.prepare('SELECT COUNT(*) AS n FROM reports').get()?.n)
+              ),
+            index + 1
+          )
+          const row = db
+            .prepare('SELECT * FROM reports ORDER BY rowid DESC LIMIT 1')
+            .get()
+          assert.ok(
+            row &&
+              typeof row.crash === 'string' &&
+              typeof row.crash_group === 'string'
+          )
+          assert.doesNotMatch(JSON.stringify(row), forbidden)
+          const recovered = readDiagnostic({
+            ...earlyReport,
+            crash: JSON.parse(row.crash) as unknown
+          })?.crash
+          assert.ok(recovered)
+          assert.equal(recovered.kind, seed.kind)
+          assert.equal(recovered.release, release)
+          if (recovered.kind === 'asset') {
+            assert.equal(recovered.asset, seed.asset)
+          } else {
+            assert.equal(recovered.errorClass, seed.class)
+            const first = recovered.frames[0]
+            assert.equal(first.asset, seed.asset)
+            assert.equal(first.line, seed.line)
+            assert.ok(first.column > 0)
+            assert.ok(
+              seed.source?.split('\n')[first.line - 1]?.includes('throw new')
+            )
+            if (recovered.kind === 'exception')
+              assert.equal(recovered.frames.length, 1)
+            else
+              assert.ok(
+                recovered.frames.length >= 2 && recovered.frames.length <= 3
+              )
+          }
+          assert.equal(
+            row.crash_group,
+            seed.kind === 'asset'
+              ? `${release}:asset:${seed.asset}`
+              : [release, seed.kind, seed.class, seed.asset, seed.line].join(
+                  ':'
+                )
+          )
+        } finally {
+          await page.close()
+        }
+      }
+    } finally {
+      await browser.close()
+    }
+  } finally {
+    server.close()
+    db.close()
   }
 })

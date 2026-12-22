@@ -12,8 +12,22 @@
   }
   /** @type {ReturnType<typeof createEntry> | null} */
   let parts = null
-  /** @param {string} message */
-  const showPageError = (message) => {
+  /**
+   * @param {string} message
+   * @param {'exception'|'rejection'|'asset'} kind
+   * @param {unknown} reason
+   * @param {string} [source]
+   * @param {number} [line]
+   * @param {number} [column]
+   */
+  const showPageError = (
+    message,
+    kind,
+    reason,
+    source = '',
+    line = 0,
+    column = 0
+  ) => {
     const box = document.getElementById('error')
     if (!box) return
     if (!parts) {
@@ -23,10 +37,18 @@
     parts.heading.textContent = 'Page error'
     parts.detail.textContent = message
     box.hidden = false
-    void import('./room-diagnostics.js').then(
-      ({ reportDiagnostic }) => reportDiagnostic('page-error'),
-      () => undefined
-    )
+    void Promise.all([
+      import('./room-diagnostics.js'),
+      import('./room-crash.js')
+    ])
+      .then(([{ reportDiagnostic }, { describeCrash }]) =>
+        reportDiagnostic(
+          'page-error',
+          {},
+          describeCrash(kind, reason, source, line, column)
+        )
+      )
+      .catch(() => undefined)
   }
   window.addEventListener(
     'error',
@@ -40,10 +62,20 @@
         target.src !== ''
       ) {
         showPageError(
-          `Part of the page did not load: ${new URL(target.src).pathname}`
+          `Part of the page did not load: ${new URL(target.src).pathname.replace(/^\/pinto-release\/[a-f0-9]{40}\//, '/')}`,
+          'asset',
+          undefined,
+          target.src
         )
       } else if (event.message) {
-        showPageError(`Pinto hit an error: ${event.message}`)
+        showPageError(
+          `Pinto hit an error: ${event.message}`,
+          'exception',
+          event.error,
+          event.filename,
+          event.lineno,
+          event.colno
+        )
       }
     },
     true
@@ -52,7 +84,9 @@
     /** @type {unknown} */
     const reason = event.reason
     showPageError(
-      `Pinto hit an error: ${reason instanceof Error ? reason.message : String(reason)}`
+      `Pinto hit an error: ${reason instanceof Error ? reason.message : String(reason)}`,
+      'rejection',
+      reason
     )
   })
 })()

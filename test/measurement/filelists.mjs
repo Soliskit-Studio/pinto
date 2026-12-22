@@ -19,6 +19,7 @@ export function serverFiles() {
 // Browser pipeline: the JavaScript the pages load under public/.
 export function browserFiles() {
   return [
+    'public/diagnostic-contract.js',
     'public/element.js',
     'public/home.js',
     'public/ordinal.js',
@@ -27,6 +28,7 @@ export function browserFiles() {
     'public/room-call.js',
     'public/room-calls.js',
     'public/room-config.js',
+    'public/room-crash.js',
     'public/room-diagnostics.js',
     'public/room-elements.js',
     'public/room-errors.js',

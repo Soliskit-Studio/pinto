@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto'
+import { crashGroup } from '../src/crash-report.ts'
 import { readDiagnostic } from '../src/diagnostic-report.ts'
 
 type DiagnosticDatabase = {
@@ -36,7 +37,7 @@ export default {
       const flag = (value?: boolean) =>
         value === undefined ? null : Number(value)
       await env.REPORTS.prepare(
-        'INSERT INTO reports (code, browser, device, camera, muted, joined) VALUES (?, ?, ?, ?, ?, ?)'
+        'INSERT INTO reports (code, browser, device, camera, muted, joined, crash, crash_group) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
       )
         .bind(
           report.code,
@@ -44,7 +45,9 @@ export default {
           report.device,
           flag(report.cameraOn),
           flag(report.muted),
-          flag(report.joined)
+          flag(report.joined),
+          report.crash ? JSON.stringify(report.crash) : null,
+          report.crash ? crashGroup(report.crash) : null
         )
         .run()
       return new Response(null, { status: 204 })

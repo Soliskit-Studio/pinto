@@ -1,4 +1,8 @@
 {
+  "public/diagnostic-contract.js": {
+    "lines": 100,
+    "functions": null
+  },
   "public/element.js": {
     "lines": 100,
     "functions": 100
@@ -28,6 +32,10 @@
     "functions": 100
   },
   "public/room-config.js": {
+    "lines": 100,
+    "functions": 100
+  },
+  "public/room-crash.js": {
     "lines": 100,
     "functions": 100
   },

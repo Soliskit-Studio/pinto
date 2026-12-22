@@ -34,8 +34,9 @@ function categories() {
 /**
  * @param {string} code A fixed, non-identifying error code.
  * @param {{ cameraOn?: boolean, muted?: boolean, joined?: boolean }} [flags]
+ * @param {ReturnType<typeof import('./room-crash.js').describeCrash>} [crash]
  */
-export async function reportDiagnostic(code, flags = {}) {
+export async function reportDiagnostic(code, flags = {}, crash) {
   if (seen.has(code)) return
   seen.add(code)
   try {
@@ -51,7 +52,7 @@ export async function reportDiagnostic(code, flags = {}) {
       .../** @type {RequestInit} */ (request),
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code, ...categories(), ...flags }),
+      body: JSON.stringify({ code, ...categories(), ...flags, crash }),
       keepalive: true
     })
   } catch {

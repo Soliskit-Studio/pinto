@@ -18,6 +18,7 @@ import {
 import { escapeLogId } from './escape-log-id.ts'
 import { createHostSignIn, readHostSignInSettings } from './host-sign-in.ts'
 import { diagnosticRoutes, diagnosticSink } from './diagnostics.ts'
+import { diagnosticAssets } from './diagnostic-assets.ts'
 
 function resolvePort(): number {
   const configured = process.env.PORT
@@ -150,11 +151,21 @@ const sendDiagnostic = diagnosticSink(
   process.env.PINTO_DIAGNOSTIC_ENDPOINT,
   process.env.PINTO_DIAGNOSTIC_SECRET
 )
-if (sendDiagnostic) app.use('/diagnostics', diagnosticRoutes(sendDiagnostic))
+const diagnosticPage = sendDiagnostic
+  ? diagnosticAssets(app, publicDir, process.env.RENDER_GIT_COMMIT)
+  : undefined
+if (sendDiagnostic && diagnosticPage !== undefined) {
+  app.use(
+    '/diagnostics',
+    diagnosticRoutes(sendDiagnostic, process.env.RENDER_GIT_COMMIT)
+  )
+}
 
 app.get('/room/:roomId', (_req, res) => {
   res.set(PAGE_HEADERS)
-  res.sendFile('room.html', { root: publicDir })
+  if (diagnosticPage === undefined)
+    res.sendFile('room.html', { root: publicDir })
+  else res.set('Cache-Control', 'no-store').type('html').send(diagnosticPage)
 })
 // Shortened timings for the test suite, served only when it asks.
 const TEST_TIMINGS = process.env.PINTO_TEST_TIMINGS

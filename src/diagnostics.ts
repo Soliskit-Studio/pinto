@@ -45,7 +45,8 @@ export function diagnosticSink(
 }
 
 export function diagnosticRoutes(
-  sink: (report: DiagnosticReport) => Promise<void>
+  sink: (report: DiagnosticReport) => Promise<void>,
+  release?: string
 ) {
   const router = express.Router()
   const allow = joinAllowance(60, 3_600_000)
@@ -58,7 +59,7 @@ export function diagnosticRoutes(
   })
   router.post('/', express.json({ limit: '512b' }), (req, res) => {
     const report = readDiagnostic(req.body)
-    if (!report) {
+    if (!report || (report.crash && report.crash.release !== release)) {
       res.status(400).end()
       return
     }
