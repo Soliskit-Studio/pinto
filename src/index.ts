@@ -17,6 +17,7 @@ import {
 } from './connection-allowance.ts'
 import { escapeLogId } from './escape-log-id.ts'
 import { createHostSignIn, readHostSignInSettings } from './host-sign-in.ts'
+import { diagnosticRoutes, diagnosticSink } from './diagnostics.ts'
 
 function resolvePort(): number {
   const configured = process.env.PORT
@@ -145,6 +146,12 @@ app.get('/sign-in', (req, res) => {
 app.get('/auth/callback', async (req, res) => {
   await hostSignIn.callback(req, res)
 })
+const sendDiagnostic = diagnosticSink(
+  process.env.PINTO_DIAGNOSTIC_ENDPOINT,
+  process.env.PINTO_DIAGNOSTIC_SECRET
+)
+if (sendDiagnostic) app.use('/diagnostics', diagnosticRoutes(sendDiagnostic))
+
 app.get('/room/:roomId', (_req, res) => {
   res.set(PAGE_HEADERS)
   res.sendFile('room.html', { root: publicDir })

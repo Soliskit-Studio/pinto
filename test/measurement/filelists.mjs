@@ -27,6 +27,7 @@ export function browserFiles() {
     'public/room-call.js',
     'public/room-calls.js',
     'public/room-config.js',
+    'public/room-diagnostics.js',
     'public/room-elements.js',
     'public/room-errors.js',
     'public/room-media.js',
