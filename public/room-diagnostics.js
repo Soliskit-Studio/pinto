@@ -37,6 +37,8 @@ function categories() {
  * @param {ReturnType<typeof import('./room-crash.js').describeCrash>} [crash]
  */
 export async function reportDiagnostic(code, flags = {}, crash) {
+  // Keep the one page-error report for a failure with a known source.
+  if (code === 'page-error' && !crash) return
   if (seen.has(code)) return
   seen.add(code)
   try {

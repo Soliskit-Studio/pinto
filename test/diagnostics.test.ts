@@ -98,7 +98,7 @@ void test('the browser uses a no-payload enablement check, then sends one stripp
       return Promise.resolve(new Response(null, { status: active ? 204 : 404 }))
     }
     const result: unknown = vm.runInNewContext(
-      `${js}\n(async () => { await reportDiagnostic('page-error'); await reportDiagnostic('page-error'); })()`,
+      `${js}\n(async () => { await reportDiagnostic('page-error'); await reportDiagnostic('call-connection'); await reportDiagnostic('call-connection'); })()`,
       {
         fetch: fakeFetch,
         navigator: { userAgent: syntheticUA, maxTouchPoints: 1 }
@@ -121,7 +121,7 @@ void test('the browser uses a no-payload enablement check, then sends one stripp
       assert.equal(
         second.init.body,
         JSON.stringify({
-          code: 'page-error',
+          code: 'call-connection',
           browser: 'safari',
           device: 'phone'
         })
@@ -299,7 +299,7 @@ void test('the Worker has only an authenticated bounded append, with no read or 
   assert.equal(writes.length, 2)
 })
 
-void test('a visible synthetic page error sends only the fixed code and does not block Join', async () => {
+void test('a page error without a first-party source still appears and does not block Join', async () => {
   const server = await startServer({
     PINTO_DIAGNOSTIC_ENDPOINT: '',
     PINTO_DIAGNOSTIC_SECRET: ''
@@ -321,32 +321,15 @@ void test('a visible synthetic page error sends only the fixed code and does not
       )
       assert.equal(await page.locator('.diagnostics-notice').count(), 0)
       assert.deepEqual(requests, [])
-      const posted = page.waitForRequest(
-        (request) =>
-          request.url().endsWith('/diagnostics') && request.method() === 'POST'
-      )
-      for (let i = 0; i < 2; i++) {
-        await page.evaluate(() =>
-          window.dispatchEvent(
-            new ErrorEvent('error', { message: 'FAKE-DETAIL-DO-NOT-SEND' })
-          )
+      await page.evaluate(() =>
+        window.dispatchEvent(
+          new ErrorEvent('error', { message: 'FAKE-DETAIL-DO-NOT-SEND' })
         )
-      }
-      const request = await posted
-      const body = request.postData()
-      assert.ok(body)
-      const saved = readDiagnostic(JSON.parse(body) as unknown)
-      assert.ok(saved)
-      assert.equal(saved.code, 'page-error')
-      assert.deepEqual(Object.keys(saved).sort(), ['browser', 'code', 'device'])
-      assert.equal(request.headers()['cookie'], undefined)
-      assert.equal(request.headers()['referer'] ?? '', '')
+      )
       assert.match(
         await page.locator('#error').innerText(),
         /FAKE-DETAIL-DO-NOT-SEND/
       )
-      assert.doesNotMatch(body, /FAKE-DETAIL-DO-NOT-SEND/)
-      assert.deepEqual(requests, ['GET', 'POST'])
       assert.equal(await page.locator('#call').isDisabled(), false)
     } finally {
       await browser.close()
@@ -741,6 +724,30 @@ void test('a stored crash identifies the exact synthetic release and source with
         try {
           const mode = index < seeded.length ? 'yes' : 'no'
           await page.goto(local + '/room/fake-room-name?versioned=' + mode)
+          // A visible but unlocated error must not take this page's one
+          // report. Drain its already-fired handler before the seeded fault.
+          const requests: string[] = []
+          page.on('request', (request) => {
+            if (new URL(request.url()).pathname === '/diagnostics')
+              requests.push(request.method())
+          })
+          await page.evaluate(
+            async (scriptBase) => {
+              window.dispatchEvent(
+                new ErrorEvent('error', { message: 'private-argument' })
+              )
+              await Promise.all([
+                import(location.origin + scriptBase + '/room-diagnostics.js'),
+                import(location.origin + scriptBase + '/room-crash.js')
+              ])
+            },
+            mode === 'yes' ? base : ''
+          )
+          assert.match(
+            await page.locator('#error').innerText(),
+            /private-argument/
+          )
+          assert.deepEqual(requests, [])
           const post = page.waitForRequest(
             (r) =>
               r.method() === 'POST' &&
@@ -804,6 +811,21 @@ void test('a stored crash identifies the exact synthetic release and source with
                   ':'
                 )
           )
+          // Another qualifying error on this same page cannot add a row.
+          await page.evaluate(
+            async ({ scriptBase, raw }) => {
+              const { reportDiagnostic } = (await import(
+                location.origin + scriptBase + '/room-diagnostics.js'
+              )) as typeof import('../public/room-diagnostics.js')
+              await reportDiagnostic(
+                'page-error',
+                {},
+                JSON.parse(raw) as Parameters<typeof reportDiagnostic>[2]
+              )
+            },
+            { scriptBase: mode === 'yes' ? base : '', raw: row.crash }
+          )
+          assert.deepEqual(requests, ['GET', 'POST'])
         } finally {
           await page.close()
         }
