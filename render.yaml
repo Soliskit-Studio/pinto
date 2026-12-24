@@ -5,6 +5,6 @@ services:
     name: pinto
     runtime: node
     plan: free
-    buildCommand: npm ci --omit=dev
+    buildCommand: npm exec --yes --package=npm@12.2.3 -- npm ci --omit=dev
     startCommand: npm start
     healthCheckPath: /
