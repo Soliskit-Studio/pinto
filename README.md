@@ -12,13 +12,14 @@ The Node server serves the app and helps browsers connect. A STUN server finds a
 
 ## Run locally
 
-- [Node.js](https://nodejs.org) `26.13.0` (npm comes with it). Node runs the TypeScript source directly, so nothing needs building
+Install the [Node.js](https://nodejs.org) version pinned in `package.json`. Node runs the TypeScript source directly, so nothing needs building.
 
 ### Start the server
 
-Install the dependencies:
+Install the pinned npm and the dependencies:
 
 ```bash
+npm install --global "npm@$(node -p 'require("./package.json").engines.npm')"
 npm install
 ```
 
@@ -171,7 +172,7 @@ To turn on host sign-in, register the service with Salutant first, then set `SAL
 
 ### Other hosts
 
-Other hosts need to run Node 26.13.0 as one long-running process.
+Other hosts need to run the Node.js version pinned in `package.json` as one long-running process.
 
 ## License
 
