@@ -244,23 +244,6 @@ function spyJoin() {
   }
 }
 
-// Keeps a pairing outage real for as long as a test needs it: while
-// blocked, every PeerJS reconnect attempt gets a socket that closes at
-// once, so the app's reconnect retry keeps failing instead of racing the
-// assertions. Unblocking lets the next scheduled retry connect for real.
-// Keeps a pairing outage down for a whole window. The composition is
-// honest: the first pairing socket is a REAL socket the test closes; every
-// reconnect attempt while blocked is intercepted and answered with
-// BlockedSocket, a FAKE WebSocket that never opens and reports itself
-// closed 20 ms after construction. The window is therefore one real
-// socket loss followed by a controlled, simulated sustained outage - not
-// a real network failure. PeerJS-level state (peer.open/disconnected/id)
-// is deliberately NOT asserted here: the page never exposes its Peer
-// instance, and the fake cannot drive the library's internal lifecycle -
-// PeerJS attaches its close handler by onclose property assignment (see
-// the vendored dist), which BlockedSocket's event listeners never reach,
-// so under this guard peer.disconnected reflects harness artifacts, not
-// real state. Claims stay at socket level.
 // The server's real join-room acknowledgement reaches the client but is
 // never delivered to the application: the first ack packet is dropped at
 // socket.io's ack dispatch (socket.onack), before it can be matched to
