@@ -178,7 +178,7 @@
       "shard": "index-265-296",
       "target": "index",
       "mutate": "src/index.ts:491-522",
-      "tests": "test/server.test.ts test/default-ports.test.ts",
+      "tests": "test/server.test.ts test/default-ports.test.ts test/server-startup.test.ts",
       "browser": "chromium",
       "timeout": 45
     },
