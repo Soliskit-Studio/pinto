@@ -494,6 +494,7 @@ void test('local Leave retires a closed call before a later room-loss notice', a
   ])
   const b = await openRoom('closed-call-leave')
   await join(a)
+  await a.page.waitForFunction(() => window.heldJoinAnswers.length === 1)
   await a.page.evaluate(() => {
     window.releaseJoinAnswer()
   })
@@ -567,6 +568,7 @@ for (const reason of [
     ])
     const b = await openRoom('departure-policy')
     await join(a)
+    await a.page.waitForFunction(() => window.heldJoinAnswers.length === 1)
     await a.page.evaluate(() => {
       window.releaseJoinAnswer()
     })
@@ -632,6 +634,7 @@ async function keptCallThenAnnounced(
   const b = await openRoom(name)
   if (bFirst) await join(b)
   await join(a)
+  await a.page.waitForFunction(() => window.heldJoinAnswers.length === 1)
   await a.page.evaluate(() => {
     window.releaseJoinAnswer()
   })
