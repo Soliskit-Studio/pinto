@@ -30,6 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       - name: Fail on CRLF line endings
         run: |
           if git grep -Il "$(printf '\r')"; then
@@ -42,6 +43,18 @@ jobs:
           node-version-file: package.json
           cache: npm
       - run: .github/scripts/install-pinned-npm.sh
+      - name: Keep the base branch's mutation minimums
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^2)" = "$PR_HEAD"
+          base=$(git rev-parse HEAD^1)
+          git show "$base:.github/mutation-ranges.json" > "$RUNNER_TEMP/base-mutation-ranges.json"
+          git show "$base:.github/mutation-minimums.json" > "$RUNNER_TEMP/base-mutation-minimums.json"
+          node .github/scripts/check-mutation-minimums.mjs "$RUNNER_TEMP/base-mutation-ranges.json" "$RUNNER_TEMP/base-mutation-minimums.json"
       - run: npm ci
       - run: sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
       - run: |
