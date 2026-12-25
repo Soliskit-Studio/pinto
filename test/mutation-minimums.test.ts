@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,13 +14,18 @@ const first = { shard: 'startup-first', mutate: 'src/index.ts:1-4' }
 const last = { shard: 'startup-last', mutate: 'src/index.ts:5-10' }
 const oldFloors = { startup: 65 }
 const floorSplits = { startup: [first.shard, last.shard] }
+const sourceLines = Array.from(
+  { length: 10 },
+  (_, i) => `source line ${String(i + 1)}\n`
+).join('')
 
 function run(
   t: TestContext,
   matrix: unknown,
   floors: unknown,
   baseMatrix: unknown = { include: [old] },
-  baseFloors: unknown = oldFloors
+  baseFloors: unknown = oldFloors,
+  source?: { before: string; after: string }
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'pinto-mutation-minimums-'))
   t.after(() => {
@@ -34,9 +39,29 @@ function run(
   write('base-minimums.json', baseFloors)
   write('.github/mutation-ranges.json', matrix)
   write('.github/mutation-minimums.json', floors)
+  let baseSha = '0'.repeat(40)
+  if (source) {
+    const git = (...args: string[]) =>
+      execFileSync('git', args, {
+        cwd: dir,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe']
+      }).trim()
+    git('init', '--quiet')
+    git('config', 'user.name', 'Floor fixture')
+    git('config', 'user.email', 'fixture@example.invalid')
+    mkdirSync(join(dir, 'src'))
+    writeFileSync(join(dir, 'src/index.ts'), source.before)
+    git('add', 'src/index.ts')
+    git('commit', '--quiet', '--message=Base fixture')
+    baseSha = git('rev-parse', 'HEAD')
+    writeFileSync(join(dir, 'src/index.ts'), source.after)
+    git('add', 'src/index.ts')
+    git('commit', '--quiet', '--allow-empty', '--message=Head fixture')
+  }
   const result = spawnSync(
     process.execPath,
-    [checker, 'base-ranges.json', 'base-minimums.json'],
+    [checker, 'base-ranges.json', 'base-minimums.json', baseSha],
     { cwd: dir, encoding: 'utf8' }
   )
   assert.ifError(result.error)
@@ -47,9 +72,34 @@ void test('mutation minimums can increase while a shard follows shifted source l
   const result = run(
     t,
     { include: [{ ...old, mutate: 'src/index.ts:2-11' }] },
-    { startup: 70 }
+    { startup: 70 },
+    { include: [old] },
+    oldFloors,
+    { before: sourceLines, after: `new first line\n${sourceLines}` }
   )
   assert.equal(result.status, 0, result.stderr)
+})
+
+void test('same-file shards cannot trade their line ranges or hide the trade with an unrelated edit', (t) => {
+  const base = { include: [first, last] }
+  const floors = { 'startup-first': 65, 'startup-last': 25 }
+  const swapped = {
+    include: [
+      { ...first, mutate: last.mutate },
+      { ...last, mutate: first.mutate }
+    ]
+  }
+  for (const after of [sourceLines, `${sourceLines}unrelated new line\n`]) {
+    const result = run(t, swapped, floors, base, floors, {
+      before: sourceLines,
+      after
+    })
+    assert.equal(result.status, 1)
+    assert.match(
+      result.stderr,
+      /moves its mutation range without matching source edits/u
+    )
+  }
 })
 
 void test('a pull request cannot lower an existing mutation minimum', (t) => {

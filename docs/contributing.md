@@ -35,7 +35,9 @@ A status is attached to a commit, not atomically to one version of a PR body. A 
 ## Mutation minimums
 
 A pull request may keep or raise each shard's mutation minimum, not lower it.
-Keep the shard name when edits move its lines. A split of an existing ranged
+Keep the shard name when edits move its lines. The range must follow the
+source diff: a range cannot move on an unchanged file or to a different
+part of a changed file. A split of an existing ranged
 shard must name at least two new replacements in `floorSplits` in
 `.github/mutation-ranges.json`, with the old shard name as the key and the new
 names as its array. Use the same source file and mutator families, cover the

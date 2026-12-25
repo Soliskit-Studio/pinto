@@ -54,7 +54,7 @@ jobs:
           base=$(git rev-parse HEAD^1)
           git show "$base:.github/mutation-ranges.json" > "$RUNNER_TEMP/base-mutation-ranges.json"
           git show "$base:.github/mutation-minimums.json" > "$RUNNER_TEMP/base-mutation-minimums.json"
-          node .github/scripts/check-mutation-minimums.mjs "$RUNNER_TEMP/base-mutation-ranges.json" "$RUNNER_TEMP/base-mutation-minimums.json"
+          node .github/scripts/check-mutation-minimums.mjs "$RUNNER_TEMP/base-mutation-ranges.json" "$RUNNER_TEMP/base-mutation-minimums.json" "$base"
       - run: npm ci
       - run: sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
       - run: |
