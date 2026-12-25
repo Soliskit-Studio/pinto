@@ -114,6 +114,26 @@ function policy(matrix, minimums, side) {
 
 /** @typedef {{ oldLeft: number, oldRight: number, newLeft: number, newRight: number }} Hunk */
 
+/** @param {string} revision @param {string} file */
+function sourceEntry(revision, file) {
+  const entry = execFileSync(
+    'git',
+    ['--literal-pathspecs', 'ls-tree', '--full-tree', revision, '--', file],
+    { encoding: 'utf8' }
+  ).trim()
+  const [object, path] = entry.split('\t')
+  if (
+    !object ||
+    !/^100(?:644|755) blob [0-9a-f]{40}$/.test(object) ||
+    path !== file
+  ) {
+    throw new Error(
+      `${file}: expected a regular source file in the tested tree`
+    )
+  }
+  return object
+}
+
 /** @param {string} revision @param {string} file @returns {Hunk[]} */
 function sourceHunks(revision, file) {
   const patch = execFileSync(
@@ -125,6 +145,7 @@ function sourceHunks(revision, file) {
       '--no-textconv',
       '--no-renames',
       '--no-color',
+      '--text',
       '--unified=0',
       revision,
       'HEAD',
@@ -133,7 +154,7 @@ function sourceHunks(revision, file) {
     ],
     { encoding: 'utf8' }
   )
-  return [
+  const hunks = [
     ...patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)
   ].map((match) => {
     const oldCount = Number(match.at(2) ?? 1)
@@ -147,6 +168,9 @@ function sourceHunks(revision, file) {
       newRight: newLeft + newCount
     }
   })
+  if (hunks.length === 0)
+    throw new Error(`${file}: source changed without a usable line diff`)
+  return hunks
 }
 
 // A cut counts lines to its left, so 0 precedes the first line. A boundary
@@ -184,10 +208,21 @@ function check(base, head, revision) {
     }
   }
   const replacementsUsed = new Set()
+  /** @type {Map<string, boolean>} */
+  const changes = new Map()
+  /** @param {string} file */
+  function sourceChanged(file) {
+    const changed =
+      changes.get(file) ??
+      sourceEntry(revision, file) !== sourceEntry('HEAD', file)
+    changes.set(file, changed)
+    return changed
+  }
   /** @type {Map<string, Hunk[]>} */
   const fileHunks = new Map()
   /** @param {string} file */
   function hunksFor(file) {
+    if (!sourceChanged(file)) return []
     const hunks = fileHunks.get(file) ?? sourceHunks(revision, file)
     fileHunks.set(file, hunks)
     return hunks
@@ -232,7 +267,7 @@ function check(base, head, revision) {
         `${shard} was removed or renamed; keep it or record a complete line split in floorSplits`
       )
     }
-    if (hunksFor(before.file).length > 0) {
+    if (sourceChanged(before.file)) {
       throw new Error(
         `${shard}: split the range and edit its source in separate pull requests`
       )
