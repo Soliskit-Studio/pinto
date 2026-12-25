@@ -42,5 +42,6 @@ shard must name at least two new replacements in `floorSplits` in
 `.github/mutation-ranges.json`, with the old shard name as the key and the new
 names as its array. Use the same source file and mutator families, cover the
 old range with no gaps or overlap, and give each replacement at least the old
-minimum. Keep the split record after it lands. A rename or a change to the
+minimum. Split the range and edit its source in separate pull requests. Keep
+the split record after it lands. A rename or a change to the
 mutator families is not a line split.

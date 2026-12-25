@@ -39,26 +39,23 @@ function run(
   write('base-minimums.json', baseFloors)
   write('.github/mutation-ranges.json', matrix)
   write('.github/mutation-minimums.json', floors)
-  let baseSha = '0'.repeat(40)
-  if (source) {
-    const git = (...args: string[]) =>
-      execFileSync('git', args, {
-        cwd: dir,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe']
-      }).trim()
-    git('init', '--quiet')
-    git('config', 'user.name', 'Floor fixture')
-    git('config', 'user.email', 'fixture@example.invalid')
-    mkdirSync(join(dir, 'src'))
-    writeFileSync(join(dir, 'src/index.ts'), source.before)
-    git('add', 'src/index.ts')
-    git('commit', '--quiet', '--message=Base fixture')
-    baseSha = git('rev-parse', 'HEAD')
-    writeFileSync(join(dir, 'src/index.ts'), source.after)
-    git('add', 'src/index.ts')
-    git('commit', '--quiet', '--allow-empty', '--message=Head fixture')
-  }
+  const git = (...args: string[]) =>
+    execFileSync('git', args, {
+      cwd: dir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe']
+    }).trim()
+  git('init', '--quiet')
+  git('config', 'user.name', 'Floor fixture')
+  git('config', 'user.email', 'fixture@example.invalid')
+  mkdirSync(join(dir, 'src'))
+  writeFileSync(join(dir, 'src/index.ts'), source?.before ?? sourceLines)
+  git('add', 'src/index.ts')
+  git('commit', '--quiet', '--message=Base fixture')
+  const baseSha = git('rev-parse', 'HEAD')
+  writeFileSync(join(dir, 'src/index.ts'), source?.after ?? sourceLines)
+  git('add', 'src/index.ts')
+  git('commit', '--quiet', '--allow-empty', '--message=Head fixture')
   const result = spawnSync(
     process.execPath,
     [checker, 'base-ranges.json', 'base-minimums.json', baseSha],
@@ -100,6 +97,37 @@ void test('same-file shards cannot trade their line ranges or hide the trade wit
       /moves its mutation range without matching source edits/u
     )
   }
+})
+
+void test('shard boundaries must still follow old lines when the matrix appears unchanged', (t) => {
+  const matrix = { include: [first, last] }
+  const floors = { 'startup-first': 65, 'startup-last': 25 }
+  const shiftedSource = `new first line\n${sourceLines.replace('source line 10\n', '')}`
+  const result = run(t, matrix, floors, matrix, floors, {
+    before: sourceLines,
+    after: shiftedSource
+  })
+  assert.equal(result.status, 1)
+  assert.match(
+    result.stderr,
+    /moves its mutation range without matching source edits/u
+  )
+})
+
+void test('a split cannot use old numeric coordinates while changing the source', (t) => {
+  const result = run(
+    t,
+    { include: [first, last], floorSplits },
+    { 'startup-first': 65, 'startup-last': 65 },
+    { include: [old] },
+    oldFloors,
+    { before: sourceLines, after: `new first line\n${sourceLines}` }
+  )
+  assert.equal(result.status, 1)
+  assert.match(
+    result.stderr,
+    /split the range and edit its source in separate pull requests/u
+  )
 })
 
 void test('a pull request cannot lower an existing mutation minimum', (t) => {
