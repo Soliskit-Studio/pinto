@@ -25,7 +25,7 @@ function run(
   floors: unknown,
   baseMatrix: unknown = { include: [old] },
   baseFloors: unknown = oldFloors,
-  source?: { before: string; after: string }
+  source?: { before: string; after: string; binary?: boolean }
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'pinto-mutation-minimums-'))
   t.after(() => {
@@ -51,6 +51,10 @@ function run(
   mkdirSync(join(dir, 'src'))
   writeFileSync(join(dir, 'src/index.ts'), source?.before ?? sourceLines)
   git('add', 'src/index.ts')
+  if (source?.binary) {
+    writeFileSync(join(dir, '.gitattributes'), 'src/index.ts -diff\n')
+    git('add', '.gitattributes')
+  }
   git('commit', '--quiet', '--message=Base fixture')
   const baseSha = git('rev-parse', 'HEAD')
   writeFileSync(join(dir, 'src/index.ts'), source?.after ?? sourceLines)
@@ -126,6 +130,35 @@ void test('a split cannot use old numeric coordinates while changing the source'
   assert.equal(result.status, 1)
   assert.match(
     result.stderr,
+    /split the range and edit its source in separate pull requests/u
+  )
+})
+
+void test('Git binary diff attributes cannot hide a changed mutation range or split source', (t) => {
+  const source = {
+    before: sourceLines,
+    after: `new first line\n${sourceLines.replace('source line 10\n', '')}`,
+    binary: true
+  }
+  const matrix = { include: [first, last] }
+  const floors = { 'startup-first': 65, 'startup-last': 25 }
+  const unchangedCoordinates = run(t, matrix, floors, matrix, floors, source)
+  assert.equal(unchangedCoordinates.status, 1)
+  assert.match(
+    unchangedCoordinates.stderr,
+    /moves its mutation range without matching source edits/u
+  )
+  const split = run(
+    t,
+    { ...matrix, floorSplits },
+    { ...floors, 'startup-last': 65 },
+    { include: [old] },
+    oldFloors,
+    source
+  )
+  assert.equal(split.status, 1)
+  assert.match(
+    split.stderr,
     /split the range and edit its source in separate pull requests/u
   )
 })
