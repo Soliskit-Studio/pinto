@@ -2,6 +2,7 @@
 // its first parent. Floors follow named shards through ordinary line shifts.
 // A retired ranged shard needs an explicit split into new, equally protected
 // slices over the same lines and mutator families.
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { isRecord } from './mutation-shared.mjs'
 
@@ -111,8 +112,64 @@ function policy(matrix, minimums, side) {
   return { targets, floors, splits }
 }
 
-/** @param {Policy} base @param {Policy} head */
-function check(base, head) {
+/** @typedef {{ oldLeft: number, oldRight: number, newLeft: number, newRight: number }} Hunk */
+
+/** @param {string} revision @param {string} file @returns {Hunk[]} */
+function sourceHunks(revision, file) {
+  const patch = execFileSync(
+    'git',
+    [
+      '--literal-pathspecs',
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-renames',
+      '--no-color',
+      '--unified=0',
+      revision,
+      'HEAD',
+      '--',
+      file
+    ],
+    { encoding: 'utf8' }
+  )
+  return [
+    ...patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)
+  ].map((match) => {
+    const oldCount = Number(match.at(2) ?? 1)
+    const newCount = Number(match.at(4) ?? 1)
+    const oldLeft = Number(match[1]) - (oldCount === 0 ? 0 : 1)
+    const newLeft = Number(match[3]) - (newCount === 0 ? 0 : 1)
+    return {
+      oldLeft,
+      oldRight: oldLeft + oldCount,
+      newLeft,
+      newRight: newLeft + newCount
+    }
+  })
+}
+
+// A cut counts lines to its left, so 0 precedes the first line. A boundary
+// insert may belong on either side. A cut inside rewritten lines has no
+// unambiguous match and needs separate review rather than guessing.
+/** @param {Hunk[]} hunks @param {number} oldCut @param {number} newCut */
+function followsCut(hunks, oldCut, newCut) {
+  let shift = 0
+  for (const h of hunks) {
+    if (oldCut < h.oldLeft) break
+    if (oldCut === h.oldLeft && oldCut === h.oldRight) {
+      return newCut === h.newLeft || newCut === h.newRight
+    }
+    if (oldCut === h.oldLeft) return newCut === h.newLeft
+    if (oldCut === h.oldRight) return newCut === h.newRight
+    if (oldCut < h.oldRight) return false
+    shift = h.newRight - h.oldRight
+  }
+  return newCut === oldCut + shift
+}
+
+/** @param {Policy} base @param {Policy} head @param {string} revision */
+function check(base, head, revision) {
   for (const [old, replacements] of base.splits) {
     if (JSON.stringify(head.splits.get(old)) !== JSON.stringify(replacements)) {
       throw new Error(`Keep the recorded floor split for ${old}`)
@@ -127,6 +184,8 @@ function check(base, head) {
     }
   }
   const replacementsUsed = new Set()
+  /** @type {Map<string, Hunk[]>} */
+  const fileHunks = new Map()
   for (const [shard, before] of base.targets) {
     const current = head.targets.get(shard)
     const floor = base.floors.get(shard) ?? Infinity
@@ -139,6 +198,27 @@ function check(base, head) {
         throw new Error(
           `${shard} changed its file or mutation scope; keep the floor with the original scope`
         )
+      }
+      if (
+        before.range &&
+        current.range &&
+        (before.range[0] !== current.range[0] ||
+          before.range[1] !== current.range[1])
+      ) {
+        const hunks =
+          fileHunks.get(before.file) ?? sourceHunks(revision, before.file)
+        fileHunks.set(before.file, hunks)
+        const [start, end] = before.range
+        const [newStart, newEnd] = current.range
+        const tailFollows =
+          end === 99999 || newEnd === 99999
+            ? end === newEnd
+            : followsCut(hunks, end, newEnd)
+        if (!followsCut(hunks, start - 1, newStart - 1) || !tailFollows) {
+          throw new Error(
+            `${shard} moves its mutation range without matching source edits`
+          )
+        }
       }
       if ((head.floors.get(shard) ?? -Infinity) < floor) {
         throw new Error(
@@ -191,10 +271,10 @@ function check(base, head) {
   }
 }
 
-const [baseMatrix, baseFloors] = process.argv.slice(2)
-if (!baseMatrix || !baseFloors)
+const [baseMatrix, baseFloors, revision] = process.argv.slice(2)
+if (!baseMatrix || !baseFloors || !revision || !/^[0-9a-f]{40}$/.test(revision))
   throw new Error(
-    'Usage: check-mutation-minimums.mjs <base-matrix> <base-minimums>'
+    'Usage: check-mutation-minimums.mjs <base-matrix> <base-minimums> <base-commit>'
   )
 /** @param {string} path @returns {unknown} */
 const json = (path) => JSON.parse(readFileSync(path, 'utf8'))
@@ -205,7 +285,7 @@ try {
     json('.github/mutation-minimums.json'),
     'Pull request'
   )
-  check(base, head)
+  check(base, head, revision)
   console.log(
     `Kept or raised all ${String(base.floors.size)} base mutation minimums.`
   )
