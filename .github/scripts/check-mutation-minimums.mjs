@@ -186,6 +186,12 @@ function check(base, head, revision) {
   const replacementsUsed = new Set()
   /** @type {Map<string, Hunk[]>} */
   const fileHunks = new Map()
+  /** @param {string} file */
+  function hunksFor(file) {
+    const hunks = fileHunks.get(file) ?? sourceHunks(revision, file)
+    fileHunks.set(file, hunks)
+    return hunks
+  }
   for (const [shard, before] of base.targets) {
     const current = head.targets.get(shard)
     const floor = base.floors.get(shard) ?? Infinity
@@ -199,15 +205,8 @@ function check(base, head, revision) {
           `${shard} changed its file or mutation scope; keep the floor with the original scope`
         )
       }
-      if (
-        before.range &&
-        current.range &&
-        (before.range[0] !== current.range[0] ||
-          before.range[1] !== current.range[1])
-      ) {
-        const hunks =
-          fileHunks.get(before.file) ?? sourceHunks(revision, before.file)
-        fileHunks.set(before.file, hunks)
+      if (before.range && current.range) {
+        const hunks = hunksFor(before.file)
         const [start, end] = before.range
         const [newStart, newEnd] = current.range
         const tailFollows =
@@ -231,6 +230,11 @@ function check(base, head, revision) {
     if (!before.range || !split) {
       throw new Error(
         `${shard} was removed or renamed; keep it or record a complete line split in floorSplits`
+      )
+    }
+    if (hunksFor(before.file).length > 0) {
+      throw new Error(
+        `${shard}: split the range and edit its source in separate pull requests`
       )
     }
     const ranges = split
