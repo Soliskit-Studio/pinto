@@ -6,6 +6,7 @@
 // presence-based, {failing:true} fatal on Node 26.13.0). Yields nothing but
 // one empty chunk; silent when fd 3 is closed.
 import { writeSync } from 'node:fs'
+import { inspect } from 'node:util'
 
 /** @param {string} line */
 const say = (line) => {
@@ -14,6 +15,29 @@ const say = (line) => {
     return true
   } catch {
     return false
+  }
+}
+
+/**
+ * The wrapper stops the run on the first failure, before the spec reporter
+ * prints why. Writes the error and its causes to stderr, bounded. This only
+ * adds to the log: a failed write never changes the verdict.
+ * @param {object} data
+ */
+const printFailure = (data) => {
+  try {
+    const name = 'name' in data ? String(data.name) : '(unnamed)'
+    const details = 'details' in data ? data.details : undefined
+    const error =
+      typeof details === 'object' && details !== null && 'error' in details
+        ? details.error
+        : undefined
+    writeSync(
+      2,
+      `first failing test: ${name}\n${inspect(error, { depth: 4 }).slice(0, 8000)}\n`
+    )
+  } catch {
+    // diagnostics only
   }
 }
 
@@ -55,6 +79,7 @@ export default async function* firstFailReporter(source) {
     ) {
       const data = event.data
       if (!('todo' in data && data.todo !== undefined) && !('skip' in data && data.skip !== undefined)) {
+        printFailure(data)
         const infra = infraMessage(data)
         say(
           infra === undefined
