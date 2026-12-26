@@ -25,7 +25,11 @@ function run(
   floors: unknown,
   baseMatrix: unknown = { include: [old] },
   baseFloors: unknown = oldFloors,
-  source?: { before: string; after: string; binary?: boolean }
+  source?: { before: string; after: string; binary?: boolean },
+  testFiles: {
+    base?: Record<string, string>
+    head?: Record<string, string>
+  } = {}
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'pinto-mutation-minimums-'))
   t.after(() => {
@@ -51,6 +55,14 @@ function run(
   mkdirSync(join(dir, 'src'))
   writeFileSync(join(dir, 'src/index.ts'), source?.before ?? sourceLines)
   git('add', 'src/index.ts')
+  mkdirSync(join(dir, 'test'))
+  const writeTests = (files: Record<string, string>) => {
+    for (const [name, body] of Object.entries(files)) {
+      writeFileSync(join(dir, name), `// ${body}\n`.repeat(5))
+      git('add', name)
+    }
+  }
+  writeTests(testFiles.base ?? {})
   if (source?.binary) {
     writeFileSync(join(dir, '.gitattributes'), 'src/index.ts -diff\n')
     git('add', '.gitattributes')
@@ -59,6 +71,13 @@ function run(
   const baseSha = git('rev-parse', 'HEAD')
   writeFileSync(join(dir, 'src/index.ts'), source?.after ?? sourceLines)
   git('add', 'src/index.ts')
+  if (testFiles.head) {
+    for (const name of Object.keys(testFiles.base ?? {})) {
+      git('rm', '--quiet', name)
+    }
+    mkdirSync(join(dir, 'test'), { recursive: true })
+    writeTests(testFiles.head)
+  }
   git('commit', '--quiet', '--allow-empty', '--message=Head fixture')
   const result = spawnSync(
     process.execPath,
@@ -257,4 +276,75 @@ void test('a recorded split cannot skip lines, overlap, or leave the old tail un
       /no gaps or overlap|part of the old range uncovered/u
     )
   }
+})
+
+const kept = 'test/kept.test.ts'
+const extra = 'test/extra.test.ts'
+const moved = 'test/moved.test.ts'
+const both = { [kept]: 'kept', [extra]: 'extra' }
+const listing = (...names: string[]) => ({
+  include: [{ ...old, tests: names.join(' ') }]
+})
+
+function runLists(
+  t: TestContext,
+  head: unknown,
+  base: unknown,
+  files: Parameters<typeof run>[6]
+) {
+  return run(t, head, oldFloors, base, oldFloors, undefined, files)
+}
+
+void test('a shard can gain test files but cannot drop one that still exists', (t) => {
+  const gained = runLists(t, listing(kept, extra), listing(kept), {
+    base: both
+  })
+  assert.equal(gained.status, 0, gained.stderr)
+  for (const head of [listing(kept), { include: [old] }]) {
+    const dropped = runLists(t, head, listing(kept, extra), { base: both })
+    assert.equal(dropped.status, 1)
+    assert.match(dropped.stderr, /startup no longer runs test/u)
+  }
+})
+
+void test('a deleted test file can leave a shard', (t) => {
+  const result = runLists(t, listing(kept), listing(kept, extra), {
+    base: both,
+    head: { [kept]: 'kept' }
+  })
+  assert.equal(result.status, 0, result.stderr)
+})
+
+void test('a renamed test file must stay listed under its new name', (t) => {
+  const files = { base: { [extra]: 'extra' }, head: { [moved]: 'extra' } }
+  const listed = runLists(t, listing(moved), listing(extra), files)
+  assert.equal(listed.status, 0, listed.stderr)
+  const unlisted = runLists(t, listing(kept), listing(extra), files)
+  assert.equal(unlisted.status, 1)
+  assert.match(unlisted.stderr, /no longer runs test\/moved/u)
+})
+
+void test('every slice of a split keeps the old test files', (t) => {
+  const floors = { 'startup-first': 65, 'startup-last': 65 }
+  const split = (lastTests: string) =>
+    run(
+      t,
+      {
+        include: [
+          { ...first, tests: kept },
+          { ...last, tests: lastTests }
+        ],
+        floorSplits
+      },
+      floors,
+      listing(kept),
+      oldFloors,
+      undefined,
+      { base: both }
+    )
+  const carried = split(kept)
+  assert.equal(carried.status, 0, carried.stderr)
+  const missing = split(extra)
+  assert.equal(missing.status, 1)
+  assert.match(missing.stderr, /startup-last no longer runs test\/kept/u)
 })

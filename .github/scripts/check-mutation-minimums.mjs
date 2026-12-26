@@ -1,12 +1,13 @@
-// Compare the mutation floors in a pull request's tested merge commit with
-// its first parent. Floors follow named shards through ordinary line shifts.
+// Compare the mutation floors and shard test lists in a pull request's tested
+// merge commit with its first parent. A shard keeps every test file it ran.
+// Floors follow named shards through ordinary line shifts.
 // A retired ranged shard needs an explicit split into new, equally protected
 // slices over the same lines and mutator families.
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { isRecord } from './mutation-shared.mjs'
 
-/** @typedef {{file: string, range: [number, number] | null, families: string}} Target */
+/** @typedef {{file: string, range: [number, number] | null, families: string, tests: string[]}} Target */
 /** @typedef {{targets: Map<string, Target>, floors: Map<string, number>, splits: Map<string, string[]>}} Policy */
 
 /** @param {unknown} value @returns {value is string[]} */
@@ -71,6 +72,10 @@ function policy(matrix, minimums, side) {
     ) {
       throw new Error(`${side}: invalid mutator families for ${row.shard}`)
     }
+    const tests = row.tests ?? ''
+    if (typeof tests !== 'string') {
+      throw new Error(`${side}: invalid test files for ${row.shard}`)
+    }
     const score = Object.hasOwn(minimums, row.shard)
       ? minimums[row.shard]
       : undefined
@@ -91,7 +96,8 @@ function policy(matrix, minimums, side) {
       families:
         selectedFamilies === undefined
           ? '*'
-          : [...selectedFamilies].sort().join(',')
+          : [...selectedFamilies].sort().join(','),
+      tests: tests.split(/\s+/).filter(Boolean)
     })
   }
   for (const key of Object.keys(minimums)) {
@@ -132,6 +138,51 @@ function sourceEntry(revision, file) {
     )
   }
   return object
+}
+
+/** @param {string} revision @returns {Map<string, string>} */
+function renames(revision) {
+  const fields = execFileSync(
+    'git',
+    ['diff', '--name-status', '--find-renames', '-z', revision, 'HEAD'],
+    { encoding: 'utf8' }
+  ).split('\0')
+  /** @type {Map<string, string>} */
+  const moved = new Map()
+  let i = 0
+  while (i + 1 < fields.length) {
+    const renamed = fields[i]?.startsWith('R')
+    const from = fields[i + 1]
+    const to = fields[i + 2]
+    if (renamed && from && to) moved.set(from, to)
+    i += renamed ? 3 : 2
+  }
+  return moved
+}
+
+/** @param {string} file */
+function inHead(file) {
+  return (
+    execFileSync(
+      'git',
+      ['--literal-pathspecs', 'ls-tree', '--full-tree', 'HEAD', '--', file],
+      { encoding: 'utf8' }
+    ) !== ''
+  )
+}
+
+// A test file leaves a shard only by leaving the repository. A renamed file
+// stays listed under its new name.
+/** @param {string} shard @param {Target} before @param {Target} current @param {Map<string, string>} moved */
+function keepTests(shard, before, current, moved) {
+  for (const file of before.tests) {
+    const expected = inHead(file) ? file : moved.get(file)
+    if (expected && !current.tests.includes(expected)) {
+      throw new Error(
+        `${shard} no longer runs ${expected}; keep every test file the base branch runs`
+      )
+    }
+  }
 }
 
 /** @param {string} revision @param {string} file @returns {Hunk[]} */
@@ -227,6 +278,7 @@ function check(base, head, revision) {
     fileHunks.set(file, hunks)
     return hunks
   }
+  const moved = renames(revision)
   for (const [shard, before] of base.targets) {
     const current = head.targets.get(shard)
     const floor = base.floors.get(shard) ?? Infinity
@@ -254,6 +306,7 @@ function check(base, head, revision) {
           )
         }
       }
+      keepTests(shard, before, current, moved)
       if ((head.floors.get(shard) ?? -Infinity) < floor) {
         throw new Error(
           `${shard} lowers its mutation minimum below ${String(floor)}`
@@ -291,6 +344,7 @@ function check(base, head, revision) {
             `${replacement} must keep ${shard}'s mutation minimum of ${String(floor)}`
           )
         }
+        keepTests(replacement, before, target, moved)
         replacementsUsed.add(replacement)
         return target.range
       })
@@ -326,7 +380,7 @@ try {
   )
   check(base, head, revision)
   console.log(
-    `Kept or raised all ${String(base.floors.size)} base mutation minimums.`
+    `Kept or raised all ${String(base.floors.size)} base mutation minimums and kept their test files.`
   )
 } catch (error) {
   console.error(error instanceof Error ? error.message : error)

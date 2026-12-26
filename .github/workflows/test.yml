@@ -423,27 +423,9 @@ jobs:
       - name: Verify planned shards cover each ranged file exactly once
         run: INSTRUMENTER_PREFIX="$RUNNER_TEMP/mutation-tools" node .github/scripts/check-planned-coverage.mjs
 
-  # The shard test guard fails fast, before any mutation slice starts, when
-  # the coverage map is stale (any hashed input changed) or a ranged shard's
-  # test list differs from the map's selection for its range.
-  shard-tests-guard:
-    name: Shard test guard
-    needs: plan
-    if: needs.plan.outputs.verdict == 'full'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: package.json
-      - run: node .github/scripts/select-shard-tests.mjs check
-
   mutation:
     name: mutation (${{ matrix.shard }})
-    needs: [plan, mutation-plan, mutation-guard, shard-tests-guard]
+    needs: [plan, mutation-plan, mutation-guard]
     if: needs.plan.outputs.verdict == 'full'
     runs-on: ubuntu-latest
     env:
