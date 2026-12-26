@@ -12,7 +12,8 @@ void describe('with the default settings', () => {
   let server: Server
   before(async () => {
     server = await startServer(
-      { PINTO_TEST_TIMINGS: '' },
+      // A hosted name from the surrounding shell would change the policy
+      { PINTO_TEST_TIMINGS: '', RENDER_EXTERNAL_HOSTNAME: undefined },
       { manualClock: true }
     )
   })
@@ -72,14 +73,26 @@ void describe('with the default settings', () => {
     })
 
     void test('the pages send the security headers', async () => {
+      const port = new URL(server.url).port
+      const policy = [
+        "default-src 'none'",
+        "script-src 'self'",
+        "style-src 'self'",
+        "img-src 'self' blob:",
+        `connect-src 'self' ws://localhost:${port} ws://127.0.0.1:${port}`,
+        "media-src 'none'",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'none'",
+        "frame-ancestors 'none'"
+      ].join('; ')
       for (const path of ['/', '/index.html', '/room/lobby']) {
         const response = await get(path)
-        const csp = response.headers.get('content-security-policy') ?? ''
-        assert.match(csp, /default-src 'none'/, path)
-        assert.match(csp, /script-src 'self';/, path)
-        assert.ok(csp.split('; ').includes("img-src 'self' blob:"), path)
-        assert.match(csp, /frame-ancestors 'none'/, path)
-        assert.match(csp, /connect-src 'self'/, path)
+        assert.equal(
+          response.headers.get('content-security-policy'),
+          policy,
+          path
+        )
         assert.equal(
           response.headers.get('x-content-type-options'),
           'nosniff',
