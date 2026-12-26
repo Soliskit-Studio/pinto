@@ -287,7 +287,7 @@ jobs:
               # the mutation verdict depends on. A path outside it does not
               # trigger mutation; it is listed in the run log and the check
               # summary, and the ordinary checks still run.
-              src/*|public/*|types/*|test/*|.github/*) verdict=full ;;
+              src/*|public/*|types/*|test/*|.github/*|diagnostics-worker/*) verdict=full ;;
               docs/requirements.md) verdict=full ;;  # requirements contract; REQ IDs cited by tests
               package.json|package-lock.json|render.yaml) verdict=full ;;
               tsconfig.json|tsconfig.client.json|eslint.config.mjs|.prettierrc.json|.prettierignore|ruff.toml) verdict=full ;;
