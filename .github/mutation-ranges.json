@@ -53,6 +53,46 @@
       "timeout": 45
     },
     {
+      "shard": "crash-report",
+      "target": "crash-report",
+      "mutate": "src/crash-report.ts",
+      "tests": "test/diagnostics.test.ts",
+      "browser": "chromium",
+      "timeout": 90
+    },
+    {
+      "shard": "diagnostic-report",
+      "target": "diagnostic-report",
+      "mutate": "src/diagnostic-report.ts",
+      "tests": "test/diagnostics.test.ts",
+      "browser": "chromium",
+      "timeout": 60
+    },
+    {
+      "shard": "diagnostics",
+      "target": "diagnostics",
+      "mutate": "src/diagnostics.ts",
+      "tests": "test/diagnostics.test.ts",
+      "browser": "chromium",
+      "timeout": 60
+    },
+    {
+      "shard": "diagnostics-worker",
+      "target": "diagnostics-worker",
+      "mutate": "diagnostics-worker/index.ts",
+      "tests": "test/diagnostics.test.ts",
+      "browser": "chromium",
+      "timeout": 60
+    },
+    {
+      "shard": "diagnostic-assets",
+      "target": "diagnostic-assets",
+      "mutate": "src/diagnostic-assets.ts",
+      "tests": "test/diagnostics.test.ts",
+      "browser": "chromium",
+      "timeout": 30
+    },
+    {
       "shard": "index-1-34",
       "target": "index",
       "mutate": "src/index.ts:1-56",
