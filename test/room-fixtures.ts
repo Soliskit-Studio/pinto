@@ -76,6 +76,20 @@ export function heldJoinAnswer() {
   }
 }
 
+/**
+ * Waits until the page's first outgoing call has connected. The roster and
+ * the remote stream both arrive earlier, and a connect that lands after a
+ * test interrupts the call clears the interrupted notice. Needs
+ * recordRoomCalls or recordCallTimeline.
+ */
+export async function connected(page: Page): Promise<void> {
+  await page.waitForFunction(() =>
+    ['connected', 'completed'].includes(
+      window.outgoingConns[0]?.peerConnection.iceConnectionState ?? ''
+    )
+  )
+}
+
 /** Records, by caller id, every offer the room page receives, every
  * incoming call it closes or answers, the calls it answers, and every
  * stream the page's outgoing calls receive with its sender's id. The call
