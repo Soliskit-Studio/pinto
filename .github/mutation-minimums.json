@@ -68,5 +68,9 @@
   "diagnostic-report": 97.89,
   "diagnostics": 89.47,
   "diagnostics-worker": 88.88,
-  "diagnostic-assets": 88.23
+  "diagnostic-assets": 88.23,
+  "page-error": 0,
+  "room-crash": 0,
+  "room-diagnostics": 0,
+  "diagnostic-contract": 0
 }
