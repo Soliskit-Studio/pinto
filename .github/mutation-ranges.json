@@ -93,6 +93,38 @@
       "timeout": 30
     },
     {
+      "shard": "page-error",
+      "target": "page-error",
+      "mutate": "public/page-error.js",
+      "tests": "test/diagnostics.test.ts test/config-request-timeout-answered.test.ts test/config-request-timeout-late.test.ts test/config-request-timeout-unanswered.test.ts test/room-before-joining.test.ts",
+      "browser": "chromium",
+      "timeout": 60
+    },
+    {
+      "shard": "room-crash",
+      "target": "room-crash",
+      "mutate": "public/room-crash.js",
+      "tests": "test/diagnostics.test.ts",
+      "browser": "chromium",
+      "timeout": 90
+    },
+    {
+      "shard": "room-diagnostics",
+      "target": "room-diagnostics",
+      "mutate": "public/room-diagnostics.js",
+      "tests": "test/diagnostics.test.ts",
+      "browser": "chromium",
+      "timeout": 60
+    },
+    {
+      "shard": "diagnostic-contract",
+      "target": "diagnostic-contract",
+      "mutate": "public/diagnostic-contract.js",
+      "tests": "test/diagnostics.test.ts",
+      "browser": "chromium",
+      "timeout": 60
+    },
+    {
       "shard": "index-1-34",
       "target": "index",
       "mutate": "src/index.ts:1-56",
