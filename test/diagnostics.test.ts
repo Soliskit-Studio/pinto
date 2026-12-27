@@ -101,7 +101,10 @@ void test('the browser uses a no-payload enablement check, then sends one stripp
       `${js}\n(async () => { await reportDiagnostic('page-error'); await reportDiagnostic('call-connection'); await reportDiagnostic('call-connection'); })()`,
       {
         fetch: fakeFetch,
-        navigator: { userAgent: syntheticUA, maxTouchPoints: 1 }
+        navigator: { userAgent: syntheticUA, maxTouchPoints: 1 },
+        // A new context has no process.env, so a mutation run names its
+        // active mutant here, as launchBrowser does for pages.
+        __stryker__: { activeMutant: process.env.__STRYKER_ACTIVE_MUTANT__ }
       }
     )
     assert.ok(result instanceof Object || typeof result === 'object')
