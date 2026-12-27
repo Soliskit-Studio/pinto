@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { eventually } from './helpers.ts'
 import {
   type Room,
+  connected,
   controls,
   heldJoinAnswer,
   join,
@@ -65,6 +66,7 @@ void test('call loss warns, recovery clears only that warning, and Leave is quie
   await join(a)
   await join(b)
   await eventually(status(a.page), '2nd in the room')
+  await connected(a.page)
   await a.page.evaluate(() => {
     window.outgoingConns[0].emit('iceStateChanged', 'disconnected')
   })
@@ -519,6 +521,7 @@ for (const leave of ['local', 'remote']) {
     await join(a)
     await join(b)
     await eventually(status(a.page), '2nd in the room')
+    await connected(a.page)
     await a.page.evaluate(() => {
       navigator.mediaDevices.getUserMedia = () =>
         Promise.reject(Error('unrelated camera failure'))
@@ -583,6 +586,7 @@ for (const reason of [
         ),
       true
     )
+    await connected(a.page)
     await a.page.evaluate(
       ({ peerId, reason }) => {
         for (const listener of window.roomSocket.listeners('user-disconnected'))
@@ -705,7 +709,7 @@ void test('a call that never establishes ends visibly with exactly one fresh att
   const a = await openRoom('pending-timeout', [recordRoomCalls])
   const b = await openRoom('pending-timeout', [neverAnswerCalls])
   await a.page.clock.install()
-  await a.page.clock.pauseAt((await a.page.evaluate(() => Date.now())) + 100)
+  await a.page.clock.pauseAt((await a.page.evaluate(() => Date.now())) + 500)
   await join(a)
   await join(b)
   // No media ever flows, so the roster status is not the signal here: the

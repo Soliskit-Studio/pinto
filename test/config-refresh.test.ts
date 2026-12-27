@@ -126,7 +126,7 @@ async function openRoomPage(state: Served, room: string): Promise<Page> {
   })
   await page.goto(`/room/${room}`)
   await page.locator('#call:enabled').waitFor()
-  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100)
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 500)
   return page
 }
 
