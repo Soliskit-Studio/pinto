@@ -75,6 +75,27 @@ void describe('clock', () => {
     }
   })
 
+  void test('names every month', async () => {
+    const page = await openHome(new Date('2026-01-15T10:15:00Z'))
+    const months = 'Jan Feb Mar Apr May Jun Jul Aug Sept Oct Nov Dec'
+    for (const [index, month] of months.split(' ').entries()) {
+      const date = new Date(Date.UTC(2027, index, 15, 10, 15))
+      await page.clock.setSystemTime(date)
+      await page.clock.runFor(1000)
+      const shown = (await clockText(page)) ?? ''
+      assert.ok(shown.endsWith(`\u00a0${month} 15`), `${month}: ${shown}`)
+    }
+  })
+
+  void test('shows the time as soon as the page loads', async () => {
+    const page = await openHome()
+    const time = new Date('2030-03-04T05:06:00Z')
+    await page.clock.install({ time: time.getTime() - 60_000 })
+    await page.clock.pauseAt(time)
+    await page.reload()
+    assert.equal(await clockText(page), clock('5:06 AM', 'Mon Mar 4'))
+  })
+
   void test('updates every second', async () => {
     const page = await openHome(new Date('2026-09-27T10:15:59Z'))
     assert.equal(await clockText(page), clock('10:15 AM', 'Sun Sept 27'))
@@ -133,6 +154,37 @@ void describe('room name form', () => {
       }, random)
       assert.equal(await open(page, '   ', 'click'), `/room/${name}`)
       await ready(context, 'context').close()
+    }
+  })
+
+  void test('makes up names from every listed word', async () => {
+    const adjectives =
+      'autumn bold calm crimson damp dawn delicate frosty gentle golden hidden lively misty quiet rapid silent snowy spring summer wild'
+    const nouns =
+      'bird breeze brook cloud dew field fire forest glade haze lake leaf meadow moon pine river sea star sun wave'
+    const page = await openHome()
+    // An empty answer keeps the browser on the home page for the next name
+    await page.route('**/room/**', (route) => route.fulfill({ status: 204 }))
+    await page.evaluate(() => {
+      crypto.getRandomValues = ((bytes: Uint8Array) => {
+        bytes.set([0x0a, 0xb0, 0x01])
+        return bytes
+      }) as typeof crypto.getRandomValues
+    })
+    for (const [index, adjective] of adjectives.split(' ').entries()) {
+      // The middle of this word's share of the random range
+      await page.evaluate(
+        (random) => {
+          Math.random = () => random
+        },
+        (index + 0.5) / 20
+      )
+      const request = page.waitForRequest('**/room/**')
+      await page.click('button[type=submit]')
+      assert.equal(
+        new URL((await request).url()).pathname,
+        `/room/${adjective}-${nouns.split(' ')[index]}-0ab001`
+      )
     }
   })
 
