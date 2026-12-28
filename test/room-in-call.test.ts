@@ -2,9 +2,10 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import { type JSHandle } from 'playwright'
 import { io } from 'socket.io-client'
+import { Call } from '../public/room-call.js'
 import { eventually, startServer } from './helpers.ts'
 import {
   allTrackStates,
@@ -912,4 +913,76 @@ void describe('in a call', () => {
         })
     })
   }
+})
+
+// Whether a browser delivers a candidate before the description is set varies
+// from run to run, so these checks drive a call against a stand-in connection
+// where the order is fixed.
+function callWithEarlyCandidates(t: TestContext, offer?: string) {
+  const steps: string[] = []
+  class StandInConnection {
+    localDescription: RTCSessionDescriptionInit | null = null
+    createOffer = () => Promise.resolve({ type: 'offer', sdp: 'our offer' })
+    createAnswer = () => Promise.resolve({ type: 'answer', sdp: 'our answer' })
+    setLocalDescription(description: RTCSessionDescriptionInit) {
+      this.localDescription = description
+      return Promise.resolve()
+    }
+    setRemoteDescription({ type }: RTCSessionDescriptionInit) {
+      steps.push(`remote ${type}`)
+      return Promise.resolve()
+    }
+    addIceCandidate({ candidate }: RTCIceCandidateInit) {
+      steps.push(candidate ?? '')
+      return Promise.resolve()
+    }
+  }
+  const original = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'RTCPeerConnection'
+  )
+  Object.defineProperty(globalThis, 'RTCPeerConnection', {
+    configurable: true,
+    value: StandInConnection
+  })
+  t.after(() => {
+    if (original) {
+      Object.defineProperty(globalThis, 'RTCPeerConnection', original)
+    } else Reflect.deleteProperty(globalThis, 'RTCPeerConnection')
+  })
+  const call = new Call({
+    peer: 'them',
+    connectionId: 'one',
+    iceServers: [],
+    send: () => {},
+    ...(offer === undefined ? {} : { offer })
+  })
+  const names = Array.from(
+    { length: 130 },
+    (_, index) => `early ${String(index)}`
+  )
+  const stream = { getTracks: () => [] } as unknown as MediaStream
+  return { call, steps, names, stream }
+}
+
+const settled = () => new Promise((resolve) => setImmediate(resolve))
+
+void test('an answering call holds early candidates, up to 128, until it has the offer', async (t) => {
+  const { call, steps, names, stream } = callWithEarlyCandidates(t, 'theirs')
+  for (const candidate of names) call.addCandidate({ candidate })
+  call.answer(stream)
+  await settled()
+  call.addCandidate({ candidate: 'late' })
+  assert.deepEqual(steps, ['remote offer', ...names.slice(0, 128), 'late'])
+})
+
+void test('a calling call holds early candidates until it has the answer', async (t) => {
+  const { call, steps, names, stream } = callWithEarlyCandidates(t)
+  call.start(stream)
+  await settled()
+  for (const candidate of names.slice(0, 2)) call.addCandidate({ candidate })
+  assert.deepEqual(steps, [])
+  call.handleAnswer('theirs')
+  await settled()
+  assert.deepEqual(steps, ['remote answer', ...names.slice(0, 2)])
 })
