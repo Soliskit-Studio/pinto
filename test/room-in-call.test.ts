@@ -915,13 +915,28 @@ void describe('in a call', () => {
   }
 })
 
-// Whether a browser delivers a candidate before the description is set varies
-// from run to run, so these checks drive a call against a stand-in connection
-// where the order is fixed.
-function callWithEarlyCandidates(t: TestContext, offer?: string) {
+// A browser decides when candidates, tracks and failures arrive, so these
+// checks drive a call against a stand-in connection where the order is fixed.
+function standInCall(t: TestContext, offer?: string) {
+  /** What the call told its connection, in order */
   const steps: string[] = []
+  const sent: unknown[] = []
+  const connections: StandInConnection[] = []
   class StandInConnection {
     localDescription: RTCSessionDescriptionInit | null = null
+    iceConnectionState = 'new'
+    connectionState = 'new'
+    onicecandidate?: (event: { candidate: unknown }) => void
+    ontrack?: (event: { streams: unknown[] }) => void
+    oniceconnectionstatechange?: () => void
+    onconnectionstatechange?: () => void
+    configuration: unknown
+    constructor(configuration: unknown) {
+      this.configuration = configuration
+      connections.push(this)
+    }
+    addTrack = (track: unknown) => steps.push(`track ${String(track)}`)
+    close = () => steps.push('close')
     createOffer = () => Promise.resolve({ type: 'offer', sdp: 'our offer' })
     createAnswer = () => Promise.resolve({ type: 'answer', sdp: 'our answer' })
     setLocalDescription(description: RTCSessionDescriptionInit) {
@@ -935,6 +950,11 @@ function callWithEarlyCandidates(t: TestContext, offer?: string) {
     addIceCandidate({ candidate }: RTCIceCandidateInit) {
       steps.push(candidate ?? '')
       return Promise.resolve()
+    }
+    /** Finds one of our own candidates, or reports the end of them */
+    find(name: string | null) {
+      const candidate = name && { toJSON: () => ({ candidate: name }) }
+      this.onicecandidate?.({ candidate })
     }
   }
   const original = Object.getOwnPropertyDescriptor(
@@ -953,36 +973,173 @@ function callWithEarlyCandidates(t: TestContext, offer?: string) {
   const call = new Call({
     peer: 'them',
     connectionId: 'one',
-    iceServers: [],
-    send: () => {},
+    iceServers: [{ urls: 'stun:stand-in' }],
+    send: (signal) => sent.push(signal),
     ...(offer === undefined ? {} : { offer })
   })
   const names = Array.from(
     { length: 130 },
     (_, index) => `early ${String(index)}`
   )
-  const stream = { getTracks: () => [] } as unknown as MediaStream
-  return { call, steps, names, stream }
+  const stream = { getTracks: () => ['ours'] } as unknown as MediaStream
+  /** Starts or answers the call and returns its connection */
+  const begin = () => {
+    if (offer === undefined) call.start(stream)
+    else call.answer(stream)
+    return connections[0]
+  }
+  return { call, steps, sent, names, begin }
 }
+
+/** Records every event a call emits from now on */
+function eventsOf(call: Call) {
+  const events: unknown[][] = []
+  for (const name of ['stream', 'close', 'iceStateChanged', 'error'] as const)
+    call.on(name, (...args: unknown[]) => events.push([name, ...args]))
+  return events
+}
+
+const failure = (message: string) => [
+  'error',
+  { type: 'negotiation-failed', message }
+]
 
 const settled = () => new Promise((resolve) => setImmediate(resolve))
 
 void test('an answering call holds early candidates, up to 128, until it has the offer', async (t) => {
-  const { call, steps, names, stream } = callWithEarlyCandidates(t, 'theirs')
+  const { call, steps, sent, names, begin } = standInCall(t, 'theirs')
   for (const candidate of names) call.addCandidate({ candidate })
-  call.answer(stream)
+  begin()
   await settled()
   call.addCandidate({ candidate: 'late' })
-  assert.deepEqual(steps, ['remote offer', ...names.slice(0, 128), 'late'])
+  call.handleAnswer('not for an answering call')
+  assert.deepEqual(steps, [
+    'track ours',
+    'remote offer',
+    ...names.slice(0, 128),
+    'late'
+  ])
+  assert.deepEqual(sent, [
+    { type: 'answer', connectionId: 'one', sdp: 'our answer' }
+  ])
 })
 
-void test('a calling call holds early candidates until it has the answer', async (t) => {
-  const { call, steps, names, stream } = callWithEarlyCandidates(t)
-  call.start(stream)
+void test('a calling call holds early candidates until it has the first answer', async (t) => {
+  const { call, steps, names, begin } = standInCall(t)
+  call.handleAnswer('before the call started')
+  begin()
   await settled()
   for (const candidate of names.slice(0, 2)) call.addCandidate({ candidate })
-  assert.deepEqual(steps, [])
+  assert.deepEqual(steps, ['track ours'])
   call.handleAnswer('theirs')
+  call.handleAnswer('theirs again')
   await settled()
-  assert.deepEqual(steps, ['remote answer', ...names.slice(0, 2)])
+  call.addCandidate({ candidate: 'late' })
+  assert.deepEqual(steps, [
+    'track ours',
+    'remote answer',
+    ...names.slice(0, 2),
+    'late'
+  ])
+})
+
+void test('a calling call sends its offer first, then each candidate it finds', async (t) => {
+  const { sent, begin } = standInCall(t)
+  const connection = begin()
+  connection.find('before the offer')
+  await settled()
+  connection.find('after the offer')
+  connection.find(null)
+  const candidate = (name: string) => ({
+    type: 'candidate',
+    connectionId: 'one',
+    candidate: { candidate: name }
+  })
+  assert.deepEqual(connection.configuration, {
+    iceServers: [{ urls: 'stun:stand-in' }]
+  })
+  assert.deepEqual(sent, [
+    { type: 'offer', connectionId: 'one', sdp: 'our offer' },
+    candidate('before the offer'),
+    candidate('after the offer')
+  ])
+})
+
+void test('a call is open from its first stream until it closes, once', (t) => {
+  const { call, steps, begin } = standInCall(t)
+  const events = eventsOf(call)
+  call.on('close', () => events.push(['close, second listener']))
+  const connection = begin()
+  connection.ontrack?.({ streams: [] })
+  assert.equal(call.open, false)
+  connection.ontrack?.({ streams: ['theirs'] })
+  assert.equal(call.open, true)
+  call.close()
+  call.close()
+  assert.equal(call.open, false)
+  assert.deepEqual(steps, ['track ours', 'close'])
+  assert.deepEqual(events, [
+    ['stream', 'theirs'],
+    ['close'],
+    ['close, second listener']
+  ])
+})
+
+for (const offer of [undefined, 'theirs']) {
+  const kind = offer === undefined ? 'calling' : 'answering'
+  void test(`a call closed while ${kind} sends, applies and reports nothing more`, async (t) => {
+    const { call, steps, sent, begin } = standInCall(t, offer)
+    // A closed connection refuses the next step
+    begin().createAnswer = () => Promise.reject(Error('closed'))
+    call.close()
+    const events = eventsOf(call)
+    call.addCandidate({ candidate: 'late' })
+    await settled()
+    assert.deepEqual(steps, [
+      'track ours',
+      ...(offer === undefined ? [] : ['remote offer']),
+      'close'
+    ])
+    assert.deepEqual([sent, events], [[], []])
+  })
+}
+
+void test('a call that never started closes without an event', (t) => {
+  const { call } = standInCall(t, 'theirs')
+  const events = eventsOf(call)
+  call.close()
+  assert.deepEqual(events, [])
+})
+
+for (const [property, changed] of [
+  ['iceConnectionState', 'oniceconnectionstatechange'],
+  ['connectionState', 'onconnectionstatechange']
+] as const) {
+  void test(`a call ends when its ${property} is failed, and not before`, (t) => {
+    const { call, begin } = standInCall(t)
+    const events = eventsOf(call)
+    const connection = begin()
+    const states = ['connected', 'disconnected', 'failed']
+    for (const state of states) {
+      connection[property] = state
+      connection[changed]?.()
+      assert.equal(call.closed, state === 'failed')
+    }
+    assert.deepEqual(events, [
+      ...(property === 'iceConnectionState'
+        ? states.map((state) => ['iceStateChanged', state])
+        : []),
+      failure('Negotiation of the connection failed.'),
+      ['close']
+    ])
+  })
+}
+
+void test('a setup step that fails is reported', async (t) => {
+  const { call, begin } = standInCall(t, 'theirs')
+  const events = eventsOf(call)
+  // A browser that takes the description without making one
+  begin().setLocalDescription = () => Promise.resolve()
+  await settled()
+  assert.deepEqual(events, [failure('the connection made no description')])
 })
