@@ -429,6 +429,29 @@ const testCrash = {
 } as const
 const earlyReport = { code: 'page-error', browser: 'other', device: 'computer' }
 
+void test('crash validation admits every first-party script and error class', () => {
+  const scripts =
+    'diagnostic-contract element ordinal page-error room-admission room-call room-calls room-config room-crash room-diagnostics room-elements room-errors room-media room-pairing room-render room-state room'
+  for (const script of scripts.split(' ')) {
+    const crash = { kind: 'asset', release, asset: `${script}.js` }
+    assert.deepEqual(
+      readDiagnostic({ ...earlyReport, crash }),
+      { ...earlyReport, crash },
+      crash.asset
+    )
+  }
+  const classes =
+    'Error TypeError ReferenceError RangeError SyntaxError URIError AggregateError AbortError InvalidStateError NotAllowedError NotFoundError NotReadableError NotSupportedError OperationError other'
+  for (const errorClass of classes.split(' ')) {
+    const crash = { ...testCrash, errorClass }
+    assert.deepEqual(
+      readDiagnostic({ ...earlyReport, crash }),
+      { ...earlyReport, crash },
+      errorClass
+    )
+  }
+})
+
 void test('crash validation only admits exact known release and bounded source fields', () => {
   const frame = testCrash.frames[0]
   const asset = { kind: 'asset', release, asset: 'room-config.js' }
