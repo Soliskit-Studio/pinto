@@ -54,6 +54,8 @@ function namespaceProvider() {
       'no private network namespace: unprivileged user namespaces and non-interactive sudo are both unavailable'
     )
   else provider = 'host'
+  // Shows in the test log which route a run took
+  console.error(`Default-port namespace: ${provider}`)
   return provider
 }
 
@@ -81,7 +83,7 @@ function wrapped(argv) {
         '/usr/bin/sudo',
         [
           '-n',
-          '--preserve-env=HOME,PORT,TWILIO_ACCOUNT_SID,TWILIO_AUTH_TOKEN,NODE_OPTIONS,NODE_V8_COVERAGE,PINTO_MEASURE,PINTO_MEASURE_DIR,PINTO_MEASURE_AFTER_ACTION,PLAYWRIGHT_BROWSERS_PATH',
+          '--preserve-env=HOME,PORT,TWILIO_ACCOUNT_SID,TWILIO_AUTH_TOKEN,NODE_OPTIONS,NODE_V8_COVERAGE,PINTO_MEASURE,PINTO_MEASURE_DIR,PINTO_MEASURE_AFTER_ACTION,PLAYWRIGHT_BROWSERS_PATH,__STRYKER_ACTIVE_MUTANT__',
           '--',
           '/usr/bin/unshare',
           '--net',

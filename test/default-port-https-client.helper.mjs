@@ -12,6 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { chromium } from 'playwright'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { activateMutant } from './helpers.ts'
 
 // Self-signed certificate for 127.0.0.1, generated for this run only
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pinto-test-certs-'))
@@ -111,6 +112,10 @@ const browser = await chromium.launch({
   args: ['--no-sandbox', '--ignore-certificate-errors']
 })
 const page = await browser.newPage()
+// In a mutation run the page's own code must run the selected mutant too
+const activeMutant = process.env.__STRYKER_ACTIVE_MUTANT__
+if (activeMutant !== undefined)
+  await page.addInitScript(activateMutant, activeMutant)
 /** @type {string[]} */
 const roomSockets = []
 page.on('websocket', (ws) => {
