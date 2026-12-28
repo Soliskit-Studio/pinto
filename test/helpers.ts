@@ -134,7 +134,7 @@ export function freePort(): Promise<number> {
  * merging into the namespace the instrumented header creates rather than
  * replacing it.
  */
-function activateMutant(id: string) {
+export function activateMutant(id: string) {
   const globalScope = globalThis as {
     __stryker__?: { activeMutant?: string }
   }

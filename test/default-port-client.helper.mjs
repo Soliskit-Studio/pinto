@@ -7,6 +7,7 @@
 import { spawn } from 'node:child_process'
 import { chromium } from 'playwright'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { activateMutant } from './helpers.ts'
 
 const measurementStart = Date.now()
 const server = spawn(process.execPath, ['src/index.ts'], {
@@ -48,6 +49,10 @@ for (;;) {
 
 const browser = await chromium.launch({ args: ['--no-sandbox'] })
 const page = await browser.newPage()
+// In a mutation run the page's own code must run the selected mutant too
+const activeMutant = process.env.__STRYKER_ACTIVE_MUTANT__
+if (activeMutant !== undefined)
+  await page.addInitScript(activateMutant, activeMutant)
 /** @type {string[]} */
 const roomSockets = []
 page.on('websocket', (ws) => {
