@@ -133,6 +133,53 @@ void test('the browser uses a no-payload enablement check, then sends one stripp
   }
 })
 
+void test('a report names the browser and device from the user agent', async () => {
+  const js = (
+    await readFile(
+      new URL('../public/room-diagnostics.js', import.meta.url),
+      'utf8'
+    )
+  ).replace('export async function', 'async function')
+  const cases: [string, number, string, string][] = [
+    ['Windows Chrome/1 Safari/1 Edg/1', 10, 'edge', 'computer'],
+    ['Android Chrome/1 Mobile Safari/1 EdgA/1', 5, 'edge', 'phone'],
+    ['iPhone EdgiOS/1 Mobile Safari/1', 5, 'edge', 'phone'],
+    ['Windows Firefox/1', 0, 'firefox', 'computer'],
+    ['iPad FxiOS/1 Mobile Safari/1', 5, 'firefox', 'tablet'],
+    ['Android Chrome/1 Safari/1', 5, 'chrome', 'tablet'],
+    ['iPhone CriOS/1 Mobile Safari/1', 5, 'chrome', 'phone'],
+    ['Macintosh Safari/1', 1, 'safari', 'computer'],
+    ['Macintosh Safari/1', 5, 'safari', 'tablet'],
+    ['Something else', 0, 'other', 'computer']
+  ]
+  for (const [userAgent, maxTouchPoints, browser, device] of cases) {
+    const sent: RequestInit[] = []
+    const result: unknown = vm.runInNewContext(
+      `${js}\nreportDiagnostic('photo')`,
+      {
+        fetch: (_url: string, init: RequestInit) => {
+          sent.push(init)
+          return Promise.resolve(new Response(null, { status: 204 }))
+        },
+        navigator: { userAgent, maxTouchPoints },
+        __stryker__: { activeMutant: process.env.__STRYKER_ACTIVE_MUTANT__ }
+      }
+    )
+    await Promise.resolve(result)
+    assert.deepEqual(
+      sent.map(({ body, keepalive }) => ({ body, keepalive })),
+      [
+        { body: undefined, keepalive: undefined },
+        {
+          body: JSON.stringify({ code: 'photo', browser, device }),
+          keepalive: true
+        }
+      ],
+      userAgent
+    )
+  }
+})
+
 void test('Render validates and forwards once without a body on errors or quota exhaustion', async () => {
   const sent: { url: string; init: RequestInit }[] = []
   const fakeFetch: typeof fetch = (resource, init) => {
