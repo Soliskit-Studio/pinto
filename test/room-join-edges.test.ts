@@ -87,6 +87,34 @@ void test('Leave closes a call that is still waiting for the roster answer', asy
   assert.deepEqual(await attendees(room.page)(), [])
 })
 
+void test('a refused Join closes a call that is waiting for the roster answer', async () => {
+  const room = await openRoom('refused-waiting-call', [
+    heldJoinAnswer,
+    recordRoomCalls
+  ])
+  const caller = await openCaller()
+  await caller.join(room.name)
+  await join(room)
+  await room.page.waitForFunction(() => window.heldJoinAnswers.length === 1)
+
+  await caller.call(room.peerId)
+  const callerId = await caller.page.evaluate(() => window.caller.id)
+  await eventually(
+    () => incomingCalls(room.page).then((ids) => ids.includes(callerId)),
+    true
+  )
+  assert.deepEqual(await closedCalls(room.page), [])
+
+  // The held answer reaches the page as a refusal with a reason
+  await room.page.evaluate(() => {
+    for (const held of window.heldJoinAnswers)
+      held.answer[1] = 'Refused for this test'
+    window.releaseJoinAnswer()
+  })
+  await eventually(() => closedCalls(room.page), [callerId])
+  assert.deepEqual(await answeredCalls(room.page), [])
+})
+
 void test('a duplicate offer cannot make joining answer a retired call', async () => {
   const room = await openRoom('replaced-waiting-call', [
     heldJoinAnswer,

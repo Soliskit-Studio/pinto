@@ -613,6 +613,10 @@ void test('a second tab joining the same room is Blocked and never emits', async
   await second.page.click('#call')
   await eventually(status(second.page), 'This room is open in another tab')
   await second.page.locator('#call:disabled').waitFor()
+  await second.page.locator('#error h2', { hasText: 'Room in use' }).waitFor()
+  const reason =
+    'This room is open in another tab or window. Close it there first.'
+  await second.page.locator('#error p', { hasText: reason }).waitFor()
   await second.page.locator('#error a', { hasText: 'Try again' }).waitFor()
   assert.ok(
     !ready(server, 'server').output().slice(from).includes('- joined: two-tabs')
