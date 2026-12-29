@@ -214,7 +214,9 @@ function watchConsoleErrors(
 }
 
 /** A member that joins over a raw socket, with no page of its own */
-async function joinRaw(room: string): Promise<void> {
+async function joinRaw(
+  room: string
+): Promise<{ member: Socket; memberId: string }> {
   const member = io(ready(server, 'server').url, {
     transports: ['websocket'],
     forceNew: true,
@@ -231,6 +233,7 @@ async function joinRaw(room: string): Promise<void> {
   const from = outputLength()
   member.emit('join-room', room, memberId)
   await waitForOutput(`user: ${memberId} - joined: ${room}`, from)
+  return { member, memberId }
 }
 
 void test('calls placed together share one refetch', async () => {
@@ -280,6 +283,86 @@ void test('a page that joined before it had relays fetches them before its first
     15_000
   )
   assert.equal(state.count, 2)
+})
+
+void test('a candidate that arrives during the settings refetch reaches the call', async () => {
+  const state = { ...newServed(), relayFirst: true, holdFrom: 2 }
+  const room = 'refetch-candidate'
+  const { member, memberId } = await joinRaw(room)
+  const one = await openRoomPage(state, room)
+  await joinRoom(one, room)
+  const sdp = await one.evaluate(async () => {
+    const connection = new RTCPeerConnection()
+    connection.addTransceiver('audio')
+    return (await connection.createOffer()).sdp
+  })
+  const to = await pageId(one)
+  const connectionId = 'mc_refetch'
+  member.emit('signal', memberId, to, { type: 'offer', connectionId, sdp })
+  await eventually(() => Promise.resolve(state.count), 2, 15_000)
+  // The offer names no candidate; the only one comes while the refetch is held
+  member.emit('signal', memberId, to, {
+    type: 'candidate',
+    connectionId,
+    candidate: {
+      candidate: 'candidate:1 1 udp 1 192.0.2.1 9 typ host',
+      sdpMid: '0',
+      sdpMLineIndex: 0
+    }
+  })
+  await sleep(300)
+  for (const release of state.release.splice(0)) release()
+  await eventually(
+    () =>
+      one.evaluate(() =>
+        window.recorded.peerConnections
+          .at(-1)
+          ?.remoteDescription?.sdp.includes('192.0.2.1')
+      ),
+    true,
+    15_000
+  )
+  // The call is built from the refetched settings
+  assert.deepEqual((await callServers(one)).at(-1), [
+    ['stun:config-2.invalid:3478']
+  ])
+})
+
+void test('a caller lost during the settings refetch gets no answer', async () => {
+  const state = { ...newServed(), relayFirst: true, holdFrom: 2 }
+  const room = 'refetch-caller-lost'
+  const { member, memberId } = await joinRaw(room)
+  const one = await openRoomPage(state, room)
+  await joinRoom(one, room)
+  member.emit('signal', memberId, await pageId(one), {
+    type: 'offer',
+    connectionId: 'mc_lost',
+    sdp: 'v=0'
+  })
+  await eventually(() => Promise.resolve(state.count), 2, 15_000)
+  const gone = outputLength()
+  member.io.engine.close()
+  await waitForOutput(`user: ${memberId} - left: ${room}`, gone)
+  await eventually(
+    () => errorText(one),
+    'Call connectionA call was interrupted. Waiting for its connection to recover.'
+  )
+  for (const release of state.release.splice(0)) release()
+  // The call ends quietly: its notice clears and no connection is built
+  await eventually(() => errorHidden(one), true)
+  assert.deepEqual(await connectionStates(one), [])
+})
+
+void test('a call that cannot be placed shows the failure', async () => {
+  const state = { ...newServed(), badIce: true }
+  const room = 'unplaceable-call'
+  const one = await openRoomPage(state, room)
+  await joinRoom(one, room)
+  await joinRaw(room)
+  await eventually(
+    () => errorText(one),
+    'Connection problemThe call to the person who just joined could not be started.'
+  )
 })
 
 void test('settings loaded late are not refetched before the deadline', async () => {

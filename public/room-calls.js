@@ -197,14 +197,29 @@ export function retireCall(call) {
   }
 }
 
-/** Answers a call from a room member and closes any other */
-export function answerIfMember(/** @type {Call} */ call) {
+/**
+ * Answers a call from a room member and closes any other. The call is added
+ * first, so it holds the candidates that arrive while the settings, and with
+ * them the TURN credentials, are refreshed.
+ * @param {Call} call
+ * @param {string} failure what to show when the call cannot be answered
+ */
+export async function answerIfMember(call, failure) {
+  addCall(call)
+  await refreshConfig(socket.id)
+  // The refresh wait can interleave with leaving the room or a newer call
+  if (call.closed) return
   if (!roomPeers.has(call.peer)) {
-    retireCall(call)
+    removeCall(call.peer)
     return
   }
-  call.answer(outgoing)
-  addCall(call)
+  call.iceServers = config.iceServers
+  try {
+    call.answer(outgoing)
+  } catch (error) {
+    showError('Connection problem', `${failure}: ${errorReason(error)}`)
+    removeCall(call.peer)
+  }
 }
 
 /**
@@ -222,26 +237,19 @@ function findCall(peerId, connectionId) {
   )
 }
 
-/** Whether the page is in the room, read fresh after a wait */
-function inRoom() {
-  return state.joined
-}
+// An offer becomes a call as soon as it arrives, so the candidates that
+// follow it always have a call to wait in.
 
 /**
  * @param {string} peerId
  * @param {string} connectionId
  * @param {string} sdp
  */
-async function receiveOffer(peerId, connectionId, sdp) {
+function receiveOffer(peerId, connectionId, sdp) {
   // A page outside the room takes no calls
   if (!state.joined) return
   // A repeated offer for a call already here changes nothing
   if (findCall(peerId, connectionId)) return
-  // The settings, and with them the TURN credentials, are refreshed before
-  // they configure a new connection
-  await refreshConfig(socket.id)
-  // The refresh wait can interleave with leaving the room or a repeat offer
-  if (!inRoom() || findCall(peerId, connectionId)) return
   const call = new Call({
     peer: peerId,
     connectionId,
@@ -264,15 +272,7 @@ async function receiveOffer(peerId, connectionId, sdp) {
     earlyCalls.push(call)
     return
   }
-  try {
-    answerIfMember(call)
-  } catch (error) {
-    showError(
-      'Connection problem',
-      `A call could not be answered: ${errorReason(error)}`
-    )
-    retireCall(call)
-  }
+  void answerIfMember(call, 'A call could not be answered')
 }
 
 // The server passes these between members of one room and names the
@@ -286,7 +286,7 @@ socket.on(
       /** @type {Record<string, unknown>} */ (message)
     if (typeof connectionId !== 'string') return
     if (type === 'offer' && typeof sdp === 'string') {
-      void receiveOffer(from, connectionId, sdp)
+      receiveOffer(from, connectionId, sdp)
     } else if (type === 'answer' && typeof sdp === 'string') {
       const call = calls.get(from)?.call
       if (call?.connectionId === connectionId) call.handleAnswer(sdp)
