@@ -1,7 +1,9 @@
 // Room admission checks: reconnects, buffered Joins, outside callers, Web Locks and transport exhaustion.
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
+import { io } from 'socket.io-client'
 import { eventually, record } from './helpers.ts'
 import {
   type Room,
@@ -643,4 +645,100 @@ void test('a room link with a trailing slash joins the same room', async () => {
     from
   )
   assert.equal((await controls(page)).heading, 'You are in trailing-slash-link')
+})
+
+/** A member that joins over a raw socket, so the test sends its messages */
+async function rawMember(t: TestContext, room: string) {
+  const running = ready(server, 'server')
+  const socket = io(running.url, {
+    transports: ['websocket'],
+    forceNew: true,
+    reconnection: false
+  })
+  t.after(() => socket.disconnect())
+  await new Promise<void>((resolve, reject) => {
+    socket.once('connect', resolve)
+    socket.once('connect_error', reject)
+  })
+  const id = randomUUID()
+  const from = running.output().length
+  socket.emit('join-room', room, id)
+  await running.waitForOutput(`user: ${id} - joined: ${room}`, from)
+  return { socket, id }
+}
+
+void test('two waiting calls with one call id each keep their own candidate', async (t) => {
+  const name = 'waiting-candidate'
+  const first = await rawMember(t, name)
+  const second = await rawMember(t, name)
+  const room = await openRoom(name, heldJoinAnswer)
+  await join(room)
+  await room.page.waitForFunction(() => window.heldJoinAnswers.length === 1)
+  // The page's own listener runs first, so a counted message is handled
+  await room.page.evaluate(() => {
+    window.announcedPeers = []
+    window.roomSocket.on('signal', (from: string) => {
+      window.announcedPeers.push(from)
+    })
+  })
+  const offers = await room.page.evaluate(() =>
+    Promise.all(
+      ['audio', 'video'].map(async (kind) => {
+        const connection = new RTCPeerConnection()
+        connection.addTransceiver(kind)
+        const offer = await connection.createOffer()
+        connection.close()
+        return offer.sdp
+      })
+    )
+  )
+  // Both members call with the same call id while the roster answer is held,
+  // one offering audio and the other video
+  const connectionId = 'mc_waiting'
+  const answered: string[] = []
+  for (const [index, member] of [first, second].entries())
+    member.socket.on('signal', (_from: string, data: { type: string }) => {
+      if (data.type === 'answer') answered.push(`member-${String(index)}`)
+    })
+  for (const [index, member] of [first, second].entries())
+    member.socket.emit('signal', member.id, room.peerId, {
+      type: 'offer',
+      connectionId,
+      sdp: offers[index]
+    })
+  const received = () => room.page.evaluate(() => window.announcedPeers.length)
+  await eventually(received, 2)
+  for (const [index, member] of [first, second].entries())
+    member.socket.emit('signal', member.id, room.peerId, {
+      type: 'candidate',
+      connectionId,
+      candidate: {
+        candidate: `candidate:1 1 udp 1 192.0.2.${String(index + 1)} 9 typ host`,
+        sdpMid: '0',
+        sdpMLineIndex: 0
+      }
+    })
+  await eventually(received, 4)
+  await room.page.evaluate(() => {
+    window.releaseJoinAnswer()
+  })
+  await eventually(
+    () =>
+      room.page.evaluate(() =>
+        window.recorded.peerConnections
+          .flatMap((connection) => {
+            const remote = connection.remoteDescription?.sdp
+            if (remote === undefined) return []
+            const kind = remote.includes('m=video') ? 'video' : 'audio'
+            const held = new Set(remote.match(/192\.0\.2\.\d/g))
+            return [`${kind} ${[...held].join(' ')}`]
+          })
+          .sort()
+      ),
+    ['audio 192.0.2.1', 'video 192.0.2.2']
+  )
+  await eventually(
+    () => Promise.resolve([...answered].sort()),
+    ['member-0', 'member-1']
+  )
 })
