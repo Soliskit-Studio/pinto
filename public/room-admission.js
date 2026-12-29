@@ -18,12 +18,7 @@ import {
   retireCall,
   startCall
 } from './room-calls.js'
-import {
-  applyCamera,
-  applyMic,
-  errorReason,
-  stopCapture
-} from './room-media.js'
+import { applyCamera, applyMic, stopCapture } from './room-media.js'
 import { render } from './room-render.js'
 import { clearError, showError } from './room-errors.js'
 import { callButton, errorBox } from './room-elements.js'
@@ -262,18 +257,7 @@ callButton.addEventListener('click', () => {
             // Calls that beat the roster answer get decided now, each on
             // its own: one call that fails must not abandon the rest
             for (const call of earlyCalls.splice(0)) {
-              try {
-                answerIfMember(call)
-              } catch (error) {
-                showError(
-                  'Connection problem',
-                  `A waiting call could not be answered: ${errorReason(error)}`
-                )
-                // A call that fails here belongs to no list; retire it so
-                // it cannot outlive the room. Retiring must not abandon
-                // the calls still waiting either
-                retireCall(call)
-              }
+              void answerIfMember(call, 'A waiting call could not be answered')
             }
           }
         )
