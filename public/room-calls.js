@@ -110,9 +110,6 @@ export function addCall(call, { retry = false } = {}) {
   }, PENDING_CALL_TIMEOUT_MS)
   calls.set(call.peer, { call, video, timer, retry })
   call.on('stream', (/** @type {MediaStream} */ stream) => {
-    // Established: the pending timeout and its notice are retired
-    clearTimeout(timer)
-    clearError(`pending:${call.peer}`)
     video.srcObject = stream
     attendees.append(video)
     render()
