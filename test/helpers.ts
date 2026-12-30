@@ -24,7 +24,25 @@ export interface Server {
  */
 export async function startServer(
   env: NodeJS.ProcessEnv = {},
-  { manualClock = false } = {}
+  options: { manualClock?: boolean } = {}
+): Promise<Server> {
+  // Another process can take the free port before the server binds it, so a
+  // server that finds its port in use is started again on a new one
+  for (let attempt = 1; ; attempt++)
+    try {
+      return await startServerOnce(env, options)
+    } catch (error) {
+      if (
+        attempt === 3 ||
+        !String(error).includes('the port is already in use')
+      )
+        throw error
+    }
+}
+
+async function startServerOnce(
+  env: NodeJS.ProcessEnv,
+  { manualClock = false }: { manualClock?: boolean }
 ): Promise<Server> {
   const port = await freePort()
   const childEnv: NodeJS.ProcessEnv = {
