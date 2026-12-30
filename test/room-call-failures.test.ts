@@ -759,3 +759,37 @@ void test('a call that never establishes ends visibly with exactly one fresh att
     false
   )
 })
+
+void test('a call that brings media but never connects is retried, and the retry that connects stays', async () => {
+  // The page's first connection may only use relays and has none, so that
+  // call is answered and brings the other member's media, but never connects
+  const firstCannotConnect = () => {
+    const Connection = window.RTCPeerConnection
+    window.RTCPeerConnection = class extends Connection {
+      constructor() {
+        super({ iceTransportPolicy: 'relay' })
+        window.RTCPeerConnection = Connection
+      }
+    }
+  }
+  const a = await openRoom('never-connects', [
+    recordRoomCalls,
+    firstCannotConnect
+  ])
+  const b = await openRoom('never-connects')
+  await a.page.clock.install()
+  await a.page.clock.pauseAt((await a.page.evaluate(() => Date.now())) + 500)
+  await join(a)
+  await join(b)
+  const seen = async () => [
+    await status(a.page)(),
+    (await controls(a.page)).error
+  ]
+  await eventually(seen, ['2nd in the room', null])
+  await a.page.clock.runFor(2_001)
+  await eventually(() => a.page.evaluate(() => window.outgoingConns.length), 2)
+  // Connecting clears the notice, and the call outlives its own time limit
+  await eventually(seen, ['2nd in the room', null])
+  await a.page.clock.runFor(2_001)
+  assert.deepEqual(await seen(), ['2nd in the room', null])
+})
