@@ -5,19 +5,19 @@ import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { io, type Socket } from 'socket.io-client'
-import { startServer, type Server } from './helpers.ts'
+import { freePort, startServer, type Server } from './helpers.ts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const HOST_NEEDED =
   'This room starts when its host joins. Try again once the host is in.'
 
 /** Runs src/index.ts with the given settings and expects it not to start */
-function refusedStart(env: NodeJS.ProcessEnv) {
+async function refusedStart(env: NodeJS.ProcessEnv) {
   const childEnv: NodeJS.ProcessEnv = {
     ...process.env,
     TWILIO_ACCOUNT_SID: '',
     TWILIO_AUTH_TOKEN: '',
-    PORT: '65000',
+    PORT: String(await freePort()),
     ...env
   }
   delete childEnv.NODE_TEST_CONTEXT
@@ -31,13 +31,13 @@ function refusedStart(env: NodeJS.ProcessEnv) {
   return child.stderr
 }
 
-void test('the server refuses to start with half of the sign-in settings', () => {
+void test('the server refuses to start with half of the sign-in settings', async () => {
   assert.match(
-    refusedStart({ SALUTANT_ORIGIN: 'https://salutant.example.com' }),
+    await refusedStart({ SALUTANT_ORIGIN: 'https://salutant.example.com' }),
     /Pinto cannot start: Set both SALUTANT_ORIGIN and PINTO_ORIGIN, or unset both to turn host sign-in off\./
   )
   assert.match(
-    refusedStart({
+    await refusedStart({
       SALUTANT_ORIGIN: 'https://salutant.example.com/',
       PINTO_ORIGIN: 'https://meet.example.com'
     }),
