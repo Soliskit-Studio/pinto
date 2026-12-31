@@ -505,7 +505,7 @@ jobs:
             --commandRunner.command "${{ format('exec env FIRST_FAIL_RUN_ID={0} FIRST_FAIL_LEDGER_DIR={4}/first-fail-ledger FIRST_FAIL_SHARD={1} GITHUB_SHA={2} node .github/scripts/run-tests-first-fail.mjs -- --test-timeout=120000 {3}', env.FIRST_FAIL_RUN_ID, matrix.shard, github.sha, matrix.tests, github.workspace) }}" \
             --mutate "${{ matrix.mutate }}" \
             --reporters clear-text,json --coverageAnalysis off \
-            --concurrency 1 --timeoutMS ${{ matrix.browser == 'chromium' && 120000 || 20000 }}
+            --concurrency 2 --timeoutMS ${{ matrix.browser == 'chromium' && 120000 || 20000 }}
       # Pinto configures no score gate (matching salutant): Stryker's
       # thresholds.break defaults to null and nothing here sets it, so no
       # score can fail a run. Fail closed on intent instead: every slice's
