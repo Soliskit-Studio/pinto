@@ -45,7 +45,7 @@ void test('the server refuses to start with half of the sign-in settings', async
   )
 })
 
-void describe('without sign-in settings', async () => {
+void describe('without sign-in settings', () => {
   let server: Server
   before(async () => {
     server = await startServer({ PINTO_TEST_TIMINGS: '' })
@@ -66,7 +66,7 @@ void describe('without sign-in settings', async () => {
   })
 })
 
-void describe('with sign-in settings', async () => {
+void describe('with sign-in settings', () => {
   // A stand-in for Salutant that redeems the code "good" for any secret
   const salutant = http.createServer((req, res) => {
     let raw = ''
