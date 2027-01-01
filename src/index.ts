@@ -352,7 +352,7 @@ io.on('connection', (socket: Socket) => {
   socket.on('join-room', (roomId: unknown, userId: unknown, reply: unknown) => {
     const answer =
       typeof reply === 'function'
-        ? (reply as (value: unknown) => void)
+        ? (reply as (value: unknown, hostNeeded?: boolean) => void)
         : undefined
     if (!allowJoin(performance.now())) {
       answer?.('Slow down.')
@@ -409,9 +409,10 @@ io.on('connection', (socket: Socket) => {
     }
     if (!members && !hostSignIn.mayStartRoom(socket.handshake.headers.cookie)) {
       // Nobody signed in as a host is here to start the room; no room entry
-      // is created for the refusal
+      // is created for the refusal. This connection keeps the cookies it
+      // opened with, so the page is told to open a new one for its next Join
       console.error(`${socket.id} - join-room refused: no host signed in`)
-      answer?.(HOST_NEEDED_REASON)
+      answer?.(HOST_NEEDED_REASON, true)
       return
     }
     if (!members) {
