@@ -28,8 +28,9 @@ import { selfId, socket } from './room-pairing.js'
 // problems, so a successful join clears it and nothing else
 const ROOM_LOST_KEY = 'room-connection'
 
-// Set when the room transport has spent its six attempts; a fresh Join
-// click re-opens it, and the next open connection clears it
+// Set when the room transport has spent its six attempts, or was closed for
+// want of a host; a fresh Join click re-opens it, and the next open
+// connection clears it
 let roomTransportDead = false
 
 // Widened for feature detection: lib types assume Web Locks always exist
@@ -177,8 +178,8 @@ callButton.addEventListener('click', () => {
     const serial = ++state.joinSerial
     const epoch = state.roomEpoch
     state.roomPhase = 'pending'
-    // A terminal room transport (six attempts spent) is re-opened by the
-    // fresh Join click, which starts a brand-new session
+    // A terminal or closed room transport is re-opened by the fresh Join
+    // click, which starts a brand-new session
     if (roomTransportDead) socket.connect()
     let attempts = 0
     const tryJoin = () => {
@@ -192,7 +193,8 @@ callButton.addEventListener('click', () => {
           selfId,
           (
             /** @type {Error | null} */ error,
-            /** @type {string[] | string | null} */ members
+            /** @type {string[] | string | null} */ members,
+            /** @type {boolean | undefined} */ hostNeeded
           ) => {
             if (serial !== state.joinSerial || epoch !== state.roomEpoch) return
             if (typeof members === 'string') {
@@ -210,6 +212,12 @@ callButton.addEventListener('click', () => {
               for (const call of earlyCalls.splice(0)) retireCall(call)
               showError('Cannot join', members)
               render()
+              if (hostNeeded) {
+                // The server reads a host's sign-in only when a connection
+                // opens, so the next Join opens a new one
+                roomTransportDead = true
+                socket.disconnect()
+              }
               return
             }
             // A refusal or a lost answer usually means the room still has

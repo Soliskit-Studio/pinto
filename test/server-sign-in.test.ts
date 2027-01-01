@@ -148,7 +148,13 @@ void describe('with sign-in settings', () => {
 
     const guest = await connect()
     const outputStart = server.output().length
-    assert.equal(await join(guest, 'planning', 'guest-1'), HOST_NEEDED)
+    const refusal = await new Promise((resolve) => {
+      guest.emit('join-room', 'planning', 'guest-1', (...answer: unknown[]) => {
+        resolve(answer)
+      })
+    })
+    // True tells the page that its next Join needs a new connection
+    assert.deepEqual(refusal, [HOST_NEEDED, true])
     await server.waitForOutput(
       'join-room refused: no host signed in',
       outputStart

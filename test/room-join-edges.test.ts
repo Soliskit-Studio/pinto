@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { io } from 'socket.io-client'
@@ -498,10 +500,55 @@ void test('a Join refused on every attempt says why and offers Join again', asyn
   }
 })
 
+void test('a host who signs in after a refused Join starts the room from the same page', async (t) => {
+  // A stand-in for Salutant that redeems any code
+  const salutant = http.createServer((_req, res) => {
+    res
+      .writeHead(200, { 'Content-Type': 'application/json' })
+      .end(JSON.stringify({ sub: 'owner@example.com', epoch: 1 }))
+  })
+  await new Promise<void>((resolve) => salutant.listen(0, '127.0.0.1', resolve))
+  t.after(() => salutant.close())
+  const { port } = salutant.address() as AddressInfo
+  const on = await startServer({
+    SALUTANT_ORIGIN: `http://127.0.0.1:${String(port)}`,
+    PINTO_ORIGIN: 'https://meet.example.com'
+  })
+  t.after(() => on.stop())
+  const { page } = await openRoom('late-host', undefined, on)
+  await page.click('#call')
+  await eventually(
+    async () => (await controls(page)).error,
+    'Cannot join: This room starts when its host joins. Try again once the host is in.'
+  )
+  // The host signs in from another tab, which sets the session cookie for
+  // the whole browser
+  const done = await fetch(`${on.url}/auth/callback?code=any`, {
+    redirect: 'manual',
+    headers: { cookie: 'pinto_sign_in=any' }
+  })
+  const value = /pinto_host=([^;]+)/.exec(
+    done.headers.get('set-cookie') ?? ''
+  )?.[1]
+  assert.ok(value)
+  await page.context().addCookies([{ name: 'pinto_host', value, url: on.url }])
+  await page.click('#call')
+  await eventually(
+    async () => (await controls(page)).heading,
+    'You are in late-host'
+  )
+  assert.equal((await controls(page)).error, null)
+})
+
 void test('a later admitted Join clears the refusal notice after the join allowance recovers', async () => {
   const on = await startServer({}, { manualClock: true })
   try {
-    const room = await openRoom('refusal-clears', undefined, on)
+    const keepSocket = () => {
+      window.recorded.onSocket.push((socket) => {
+        window.roomSocket = socket
+      })
+    }
+    const room = await openRoom('refusal-clears', keepSocket, on)
     const holder = io(on.url, { transports: ['websocket'], forceNew: true })
     try {
       await new Promise<void>((resolve) => {
@@ -524,6 +571,11 @@ void test('a later admitted Join clears the refusal notice after the join allowa
     await eventually(
       async () => (await controls(room.page)).error,
       'Cannot join: Slow down.'
+    )
+    // Only a refusal for want of a host closes the connection
+    assert.equal(
+      await room.page.evaluate(() => window.roomSocket.connected),
+      true
     )
     assert.equal(
       (await controls(room.page)).status,
